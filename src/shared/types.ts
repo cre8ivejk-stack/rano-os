@@ -525,6 +525,8 @@ export interface RanoApi {
   connectorSetSecret(name: string, key: string, value: string): Promise<{ ok: boolean; message: string }>;
   setMissionConnectors(missionId: string, names: string[]): Promise<{ ok: boolean; message: string }>;
   toolsStatus(): Promise<ToolsStatus>;
+  tmpScan(): Promise<{ total: string; totalFiles: number; old: string; oldFiles: number; days: number }>; // 임시 폴더 크기와 오래된 파일 (0.9.22)
+  tmpClean(): Promise<{ ok: boolean; message: string }>; // 오래된 임시 파일을 휴지통으로
   skillRegistry(): Promise<SkillSuggestion[]>;
   skillsAuto(): Promise<boolean>;
   setSkillsAuto(on: boolean): Promise<{ ok: boolean; message: string }>;

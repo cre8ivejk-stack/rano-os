@@ -361,6 +361,30 @@ export class SettingsButton {
     });
     upRow.append(up, result);
     sec.appendChild(upRow);
+    // 오래된 임시 파일 정리: 리더가 조회 결과·스크립트를 잠깐 담아 둔 파일. 누를 때만, 휴지통으로 옮긴다
+    const tmpRow = el('div', 'org-row');
+    const tmpInfo = el('span', 'org-hint', '임시 파일 크기를 보는 중이에요…');
+    const clean = button('오래된 임시 파일 정리', 'btn btn-small');
+    clean.disabled = true;
+    const drawTmp = async () => {
+      const t = await window.rano.tmpScan().catch(() => null);
+      if (!t) {
+        tmpInfo.textContent = '임시 파일 크기를 보지 못했어요.';
+        return;
+      }
+      tmpInfo.textContent = `임시 파일 ${t.total}(${t.totalFiles}개). 그중 ${t.days}일 넘은 것 ${t.oldFiles}개(${t.old}). 과제가 도는 미션의 파일은 빼요.`;
+      clean.disabled = t.oldFiles === 0;
+    };
+    clean.addEventListener('click', async () => {
+      if (!window.confirm('14일 넘은 임시 파일을 휴지통으로 옮길까요? (휴지통에서 되살릴 수 있어요. 결과 파일·시안·기록은 건드리지 않아요)')) return;
+      clean.disabled = true;
+      const r = await window.rano.tmpClean().catch(() => ({ ok: false, message: '정리하지 못했어요.' }));
+      tmpInfo.textContent = r.message;
+      setTimeout(() => void drawTmp(), 2500);
+    });
+    tmpRow.append(clean, tmpInfo);
+    sec.appendChild(tmpRow);
+    void drawTmp();
     return sec;
   }
 }

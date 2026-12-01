@@ -14,7 +14,15 @@ function errMsg(e: unknown): string {
 /** 이보다 긴 파일은 통째로 다시 쓰기를 받지 않는다(줄여 정리할 때만) */
 const REWRITE_LIMIT = 3000;
 /** 이보다 길면 줄이라고 알려 준다 */
-const LONG_FILE = 8000;
+const LONG_FILE = 4000;
+/** 이보다 길어지는 고치기는 받지 않는다: 라노가 새 대화를 열 때마다 읽는 글이라 길수록 값이 든다 (0.9.22. 전에는 안내만 해서 미션 현황이 6일 새 45KB → 69KB 로 늘었다) */
+export const HARD_LIMIT = 6000;
+
+/** 기억 파일이 너무 길어지는 고치기인지. 문제가 있으면 라노에게 돌려줄 말, 없으면 null. 줄이는 고치기는 길이와 상관없이 받는다 */
+export function memoryGrowthProblem(name: string, nowLen: number, nextLen: number): string | null {
+  if (nextLen <= HARD_LIMIT || nextLen <= nowLen) return null;
+  return `${name} 이(가) 너무 길어서(${nowLen.toLocaleString()}자 → ${nextLen.toLocaleString()}자, 한도 ${HARD_LIMIT.toLocaleString()}자) 더 늘리는 고치기는 받지 않아요. 먼저 update_memory 로 이 파일을 줄여 정리하세요: 미션마다 지금 상태 3~5줄(무엇이 진행 중인지, 무엇을 기다리는지, 다음에 할 일)만 남기고 지난 경과·과제 번호·세부 숫자·끝난 일은 뺍니다(지우기 전 내용은 앱이 기억 폴더의 archive 에 날짜를 붙여 보관하고, 자세한 경과는 각 미션 리더의 기억과 보고에 남아 있어요). 줄인 뒤에 이번에 넣으려던 내용을 한두 줄로 반영하세요.`;
+}
 
 /** 기억 파일 한 군데 고치기. old 가 비면 끝에 덧붙이고, 있으면 한 번만 나오는 그 글을 new 로 바꾼다 */
 export function applyMemoryEdit(now: string, old: string, next: string): { ok: true; content: string } | { ok: false; message: string } {
@@ -69,6 +77,8 @@ export function createMemoryMcpServer(memory: MemoryServiceApi) {
         const now = await memory.read(name);
         if (now.length > REWRITE_LIMIT && content.length > now.length * 0.8)
           return text(`${name} 은(는) 길어서(${now.length.toLocaleString()}자) 통째로 다시 쓰지 않아요. 바뀐 부분만 edit_memory 로 고치세요(old 에 지금 글의 짧은 한 구절, new 에 바꿀 글. old 를 비우면 끝에 덧붙임). 통째로 쓰기는 파일을 지금의 80% 아래로 줄여 정리할 때만 돼요.`, true);
+        const grow = memoryGrowthProblem(name, now.length, content.length);
+        if (grow) return text(grow, true);
         const r = await memory.write(name, content, reason);
         const tail = r.committed ? '자동 저장 기록도 남겼습니다.' : r.note ? `자동 저장 기록은 남기지 않았습니다(${r.note}).` : '';
         return text(`${name} 을(를) 저장했습니다. ${tail}`.trim());
@@ -96,6 +106,8 @@ export function createMemoryMcpServer(memory: MemoryServiceApi) {
         const now = await memory.read(args.name);
         const r = applyMemoryEdit(now, args.old ?? '', args.new);
         if (!r.ok) return text(r.message, true);
+        const grow = memoryGrowthProblem(args.name, now.length, r.content.length);
+        if (grow) return text(grow, true);
         const w = await memory.write(args.name, r.content, args.reason);
         const long = r.content.length > LONG_FILE ? ` 이 파일이 길어요(${r.content.length.toLocaleString()}자). 라노가 말할 때마다 읽는 글이라 값이 들어요. 한가할 때 update_memory 로 지난 경과를 덜어 내고 지금 상태만 짧게 정리하세요.` : '';
         return text(`${args.name} 을(를) 고쳤습니다.${w.committed ? ' 자동 저장 기록도 남겼습니다.' : ''}${long}`);

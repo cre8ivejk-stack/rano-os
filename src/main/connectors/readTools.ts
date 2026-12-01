@@ -23,6 +23,8 @@ export function isConnectorReadTool(tool: string): boolean {
   // 상태 보기(get_app_deploy_status · get_build_status 등): 조회 동사로 시작하고 status 로 끝나면, 가운데의 deploy·build·run 같은 말은 대상 이름이다 (0.9.14)
   if (words.length >= 3 && STATUS_VERBS.has(words[0]) && words[words.length - 1] === 'status' && !words.some((w) => SENSITIVE_WORDS.has(w)) && words.slice(1, -1).every((w) => !WRITE_WORDS.has(w) || STATUS_NOUNS.has(w)))
     return true;
+  // 파일 저장소의 파일 "목록"만 보기(list_…_objects): 이름·크기만 나오고 내용은 읽지 않는다 (0.9.22)
+  if (words[0] === 'list' && !words.some((w) => WRITE_WORDS.has(w)) && words.every((w) => !SENSITIVE_WORDS.has(w) || w === 'object')) return true;
   if (words.some((w) => WRITE_WORDS.has(w) || SENSITIVE_WORDS.has(w))) return false;
   for (let i = 0; i < Math.min(words.length, 3); i++) {
     if (READ_WORDS.has(words[i])) return true;
@@ -33,6 +35,21 @@ export function isConnectorReadTool(tool: string): boolean {
 /** 이름은 읽기 동사로 시작하는데 민감한 것(환경 변수·비밀·주소 등)을 읽어서 묻는 도구인지. 쓰기 단어가 있으면 아니다 */
 export function isConnectorSensitiveRead(tool: string): boolean {
   const words = tool.toLowerCase().split(/[_\-]+/).filter(Boolean);
+  if (isConnectorReadTool(tool)) return false;
   if (words.some((w) => WRITE_WORDS.has(w)) || !words.some((w) => SENSITIVE_WORDS.has(w))) return false;
   return words.slice(0, 3).some((w) => READ_WORDS.has(w));
+}
+
+
+/** 외부 연결이 붙지 못한 이유를 쉬운 말 한 줄로 (0.9.22). 오류 글이 없으면 흔한 원인을 안내한다 */
+export function connectorFailReason(error?: string): string {
+  const e = (error ?? '').toLowerCase();
+  if (!e.trim()) return '이유를 받지 못했어요. 사내망·VPN 과 연결 프로그램을 확인해 주세요';
+  if (/timed? ?out|timeout|etimedout/.test(e)) return '서버가 제때 답하지 않았어요. 사내망·VPN 을 방금 켰다면 잠시 뒤 다시 붙어요';
+  if (/enotfound|eai_again|getaddrinfo|dns/.test(e)) return '서버 주소를 찾지 못했어요. 사내망·VPN 이 꺼져 있을 수 있어요';
+  if (/econnrefused|econnreset|ehostunreach|enetunreach|socket hang up|network/.test(e)) return '서버에 닿지 않았어요. 사내망·VPN 을 확인해 주세요';
+  if (/\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid[_ ]token|expired/.test(e)) return '로그인이 만료됐거나 권한이 없어요. 터미널 claude 의 /mcp 에서 다시 로그인해 주세요';
+  if (/enoent|not found|spawn|command/.test(e)) return '이 맥의 연결 프로그램을 켜지 못했어요(프로그램이 없거나 경로가 바뀜)';
+  if (/certificate|ssl|tls/.test(e)) return '보안 인증서 확인에 실패했어요. 사내망·VPN 을 확인해 주세요';
+  return '연결 프로그램이 오류를 냈어요. 잠시 뒤 다음 과제에서 다시 붙여 봐요';
 }

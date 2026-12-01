@@ -8,6 +8,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { LEADER_MCP_NAME, MEMBER_MODEL_LABEL, type MemberModel, type ApprovalQueueApi, type BundleFile, type DecisionItem, type MissionConfig, type MissionTrackerApi, type TaskOutput } from '../../shared/types.js';
 import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RUN_PLAN_KINDS, redactCommand, maskLineSoft, type CommandGrant, type LeaderGuard } from './leaderPermissions.js';
 import { checkPreviewFile, PREVIEW_EXTS } from '../approvals/previewSafety.js';
+import { englishFields, koreanRetryMessage } from './koreanCheck.js';
 
 export const LEADER_APPROVAL_KINDS = ['teamPlan', 'decision', 'numbers', 'reverseDecision', 'estimate', 'external', 'other'] as const;
 
@@ -109,6 +110,21 @@ function maskText(t: string): string {
 
 export function createLeaderMcpServer(deps: LeaderToolsDeps) {
   const { mission, guard } = deps;
+  // 영어로 쓴 카드는 사용자에게 보이기 전에 돌려보낸다(과제마다 3번까지. 그래도 영어면 일이 멈추지 않게 그대로 올린다) (0.9.22)
+  const koreanRetries = new Map<string, number>();
+  const englishCard = (taskId: string, fields: Record<string, string | undefined>): string | null => {
+    const names = englishFields(fields);
+    if (!names.length) return null;
+    const n = koreanRetries.get(taskId) ?? 0;
+    if (n >= 3) return null;
+    koreanRetries.set(taskId, n + 1);
+    try {
+      deps.tracker?.activity('앱', '영어로 쓴 카드를 한국어로 다시 쓰게 했어요');
+    } catch {
+      // 무시
+    }
+    return koreanRetryMessage(names);
+  };
   const requestApproval = tool(
     'request_approval',
     [
@@ -188,6 +204,15 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
       const task = guard.currentTask();
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
+      {
+        const fields: Record<string, string | undefined> = { 제목: args.title, '무엇을(what)': args.what, '왜(why)': args.why, '권장안(recommendation)': args.recommendation, '자세히(detail)': args.detail, '과제 이해(understanding)': args.understanding };
+        (args.items ?? []).forEach((it, i) => {
+          fields[`${i + 1}번 항목 질문`] = it.question;
+          for (const o of it.options) fields[`${i + 1}번 항목 ${o.key}안`] = `${o.label} ${o.detail ?? ''}`;
+        });
+        const back = englishCard(task.id, fields);
+        if (back) return text(back, true);
+      }
       // 팀 구성안의 과제 이해와 역할별 추천 모델
       const understanding = args.kind === 'teamPlan' ? (args.understanding ?? '').trim() : '';
       const recModels = new Map<string, { model: 'opus' | 'sonnet'; reason: string }>();
@@ -417,6 +442,10 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
       if (guard.planBlocked()) return text('"기획 먼저" 과제라 안을 고르기 전에는 작업 폴더를 고칠 수 없어요.', true);
+      {
+        const back = englishCard(task.id, { 제목: args.title, '왜(why)': args.why, '권장안(recommendation)': args.recommendation });
+        if (back) return text(back, true);
+      }
       const root = mission.targets[0];
       const dir = guard.draftsDir(task.id);
       if (!root || !dir) return text('작업 폴더나 시안 폴더를 찾지 못했어요.', true);
@@ -563,6 +592,10 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
       const task = guard.currentTask();
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
+      {
+        const back = englishCard(task.id, { 제목: args.title, '왜(why)': args.why, '권장안(recommendation)': args.recommendation, '명령 설명(purpose)': args.commands.map((c) => c.purpose).join(' / ') });
+        if (back) return text(back, true);
+      }
       const who = guard.lastProposer ?? { label: guard.leaderLabel, isSub: false };
       const root = mission.targets[0] ?? mission.home;
       const home = process.env.HOME ?? '';
@@ -693,6 +726,10 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
       const task = guard.currentTask();
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
+      {
+        const back = englishCard(task.id, { 제목: args.title, '왜(why)': args.why, '권장안(recommendation)': args.recommendation, '명령 설명(purpose)': args.commands.map((c) => c.purpose).join(' / ') });
+        if (back) return text(back, true);
+      }
       const root = mission.targets[0] ?? mission.home;
       const home = process.env.HOME ?? '';
       const show = (p: string) => (home && p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);

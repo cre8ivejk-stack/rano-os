@@ -36,8 +36,10 @@ import { roleSkills, skillCatalog } from '../skills/skills.js';
 import { mcpServersFor } from '../connectors/connectors.js';
 import { liveMcpServers } from '../connectors/probe.js';
 import { noteConnectorState } from '../connectors/connectors.js';
+import { connectorFailReason } from '../connectors/readTools.js';
 import { FILE_TOOLS } from '../approvals/approvalQueue.js';
 import { buildCarryBlock, isLeaderEditTarget, leaderEditNote, runTaskAttempts } from './leaderCarry.js';
+import { KOREAN_REPORT_PROMPT, looksEnglish } from './koreanCheck.js';
 
 export interface MissionLeaderDeps {
   config: RanoConfig;
@@ -260,7 +262,7 @@ export class MissionLeader implements MissionLeaderApi {
   }
 
   /** 이 미션이 쓰는 외부 연결의 상태를 적어 두고, 로그인이 풀렸거나 붙지 못한 것은 대화 화면에 알린다. 아직 붙는 중인 것이 있으면 true */
-  private noteConnectors(list: { name: string; status: string }[]): boolean {
+  private noteConnectors(list: { name: string; status: string; error?: string }[]): boolean {
     let pending = false;
     for (const name of this.mission.connectors ?? []) {
       const s = list.find((x) => x.name === name);
@@ -273,7 +275,12 @@ export class MissionLeader implements MissionLeaderApi {
       if (!state) continue;
       this.safe(() => noteConnectorState(name, state));
       if (state === 'ok') {
-        CONNECTOR_WARNED.delete(name);
+        // 붙지 못했다고 알렸던 연결이 다시 붙으면 그것도 알린다 (0.9.22)
+        if (CONNECTOR_WARNED.delete(name)) {
+          const back = `✅ ${this.config.connectors?.[name]?.label ?? name} 연결이 다시 붙었어요. 지금 과제부터 쓸 수 있어요.`;
+          this.safe(() => this.tracker.activity('앱', back));
+          this.safe(() => this.uiEmit({ kind: 'activity', text: back, at: new Date().toISOString() }));
+        }
         continue;
       }
       if (Date.now() - (CONNECTOR_WARNED.get(name) ?? 0) < 30 * 60_000) continue;
@@ -282,7 +289,7 @@ export class MissionLeader implements MissionLeaderApi {
       const text =
         state === 'needsAuth'
           ? `⚠️ ${label} 연결이 로그인되지 않았어요. ${this.mission.name} 리더는 이 연결 없이 일을 계속해요(이 연결로 하는 확인은 못 해요). 터미널에서 claude 를 켜고 /mcp 를 입력해 ${label} 을(를) 골라 로그인해 주세요. 로그인한 뒤 맡기는 과제부터 쓸 수 있어요.`
-          : `⚠️ ${label} 연결에 붙지 못했어요. ${this.mission.name} 리더는 이 연결 없이 일을 계속해요. 사내망·VPN 과 연결 프로그램을 확인해 주세요.`;
+          : `⚠️ ${label} 연결에 붙지 못했어요(${connectorFailReason(s.error)}). ${this.mission.name} 리더는 이 연결 없이 일을 계속해요. 다음 과제를 시작할 때 다시 붙여 보고, 붙으면 알려 드려요.`;
       this.safe(() => this.tracker.activity('앱', text));
       this.safe(() => this.uiEmit({ kind: 'activity', text, at: new Date().toISOString() }));
     }
@@ -379,6 +386,12 @@ export class MissionLeader implements MissionLeaderApi {
       } else if (result.errorText === null && result.text) {
         ok = true;
         report = result.text;
+        // 마지막 보고가 영어면 같은 대화에 한 번 더 시켜 한국어로 받는다(도구 없이 다시 쓰기만). 그래도 영어면 처음 보고를 그대로 둔다 (0.9.22)
+        if (looksEnglish(report) && result.sessionId && !this.closed) {
+          this.safe(() => this.tracker.activity('앱', '보고가 영어로 와서 한국어로 다시 쓰게 했어요'));
+          const again = await this.attempt(KOREAN_REPORT_PROMPT, result.sessionId, model).catch(() => null);
+          if (again && again.errorText === null && again.text && !looksEnglish(again.text)) report = again.text;
+        }
         const seq = this.reviewSeq;
         // 팀 구성안에서 검수 생략으로 승인된 과제는 검수 확인 안내를 붙이지 않는다
         const note =
@@ -476,6 +489,14 @@ export class MissionLeader implements MissionLeaderApi {
     const live = await liveMcpServers(mcpServersFor(config, mission));
     const downLabels = live.down.map((n) => config.connectors?.[n]?.label ?? n);
     if (live.down.length) this.safe(() => tracker.activity('앱', `지금 닿지 않는 외부 연결은 빼고 시작해요: ${downLabels.join(', ')}`));
+    // 닿지 않아 뺀 연결도 대화 화면에 이유와 함께 알린다(연결마다 30분에 한 번). 다시 붙으면 noteConnectors 가 알린다 (0.9.22)
+    for (const n of live.down) {
+      this.safe(() => noteConnectorState(n, 'failed'));
+      if (Date.now() - (CONNECTOR_WARNED.get(n) ?? 0) < 30 * 60_000) continue;
+      CONNECTOR_WARNED.set(n, Date.now());
+      const warn = `⚠️ ${config.connectors?.[n]?.label ?? n} 연결에 붙지 못했어요(서버 주소에 닿지 않아요. 사내망·VPN 이 꺼져 있거나 방금 켠 직후일 수 있어요). ${mission.name} 리더는 이 연결 없이 일을 계속해요. 다음 과제를 시작할 때 다시 붙여 보고, 붙으면 알려 드려요.`;
+      this.safe(() => this.uiEmit({ kind: 'activity', text: warn, at: new Date().toISOString() }));
+    }
     const conns = (mission.connectors ?? []).filter((n) => !live.down.includes(n)).map((n) => config.connectors?.[n]).filter((c): c is NonNullable<typeof c> => !!c);
     const connBlock = conns.length
       ? `\n\n## 외부 연결 (MCP)\n이 미션은 다음 외부 서비스 도구를 쓸 수 있어요: ${conns.map((c) => `${c.label}(도구 이름 mcp__${c.name}__…)`).join(', ')}.\n- 검색·조회는 바로 돼요. 만들기·고치기·댓글·라벨 같은 쓰기는 사용자 승인함을 거쳐요(한 번에 하나씩, 무엇을 왜 바꾸는지 먼저 말하세요).\n- 팀원에게 맡길 때도 같은 도구를 써요. 연결이 안 되면 "외부 연결 실패"라고 보고하세요.`
@@ -592,7 +613,12 @@ export class MissionLeader implements MissionLeaderApi {
             if (msg.session_id) this.guard.addSession(msg.session_id);
             if (msg.session_id) await this.store.setSessionId(msg.session_id).catch(() => undefined);
             // 외부 연결 상태: 로그인이 풀렸거나 붙지 못한 연결을 과제 시작 때 바로 알린다 (0.9.21)
-            const servers = (msg as { mcp_servers?: { name: string; status: string }[] }).mcp_servers ?? [];
+            let servers: { name: string; status: string; error?: string }[] = (msg as { mcp_servers?: { name: string; status: string }[] }).mcp_servers ?? [];
+            // 붙지 못한 연결이 있으면 이유(오류 글)를 함께 받아 온다
+            if (servers.some((x) => x.status === 'failed' && (mission.connectors ?? []).includes(x.name))) {
+              const ask = (q as { mcpServerStatus?: () => Promise<{ name: string; status: string; error?: string }[]> }).mcpServerStatus;
+              if (typeof ask === 'function') servers = await Promise.race([ask.call(q), new Promise<typeof servers>((r) => setTimeout(() => r(servers), 3000))]).catch(() => servers);
+            }
             if (this.noteConnectors(servers)) {
               const later = setTimeout(() => {
                 const ask = (q as { mcpServerStatus?: () => Promise<{ name: string; status: string }[]> }).mcpServerStatus;
@@ -673,7 +699,8 @@ export class MissionLeader implements MissionLeaderApi {
           }
           if (hadToolUse) {
             // 도구 전에 한 말은 진행 중 한 줄로 남기고 최종 보고에서는 뺀다
-            if (texts.length) {
+            // 영어로 한 혼잣말은 현황판에 올리지 않는다(앱이 다음 도구 직후 한국어로 말하라고 알린다)
+            if (texts.length && !looksEnglish(texts.join(' '), 20)) {
               const line = clip(texts.join(' '), 80);
               this.safe(() => tracker.activity(this.leaderLabel, line));
             }

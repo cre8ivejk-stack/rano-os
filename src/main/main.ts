@@ -1,7 +1,8 @@
 // 앱 본체: 창을 띄우고, 화면 ↔ 라노 세션 ↔ 미션 리포 리더 사이를 잇는다.
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { homedir } from 'node:os';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { mb, scanTmp } from './admin/tmpCleanup.js';
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -703,6 +704,28 @@ async function boot() {
   ipcMain.handle(IPC.settingsSaveModels, (_e, m: any) => setup.saveModels({ rano: m?.rano, repoLeader: m?.repoLeader }).catch(() => ({ ok: false, message: '저장하지 못했어요' })));
   ipcMain.handle(IPC.openDataFolder, async () => {
     await shell.openPath(config.rootDir);
+  });
+  // 오래된 임시 파일 정리(설정 화면): 과제가 도는 미션은 빼고, 14일 넘은 파일만 휴지통으로 옮긴다 (0.9.22)
+  const busyMissions = () => dispatcher.statuses().filter((s) => s.running?.length || s.currentTask?.status === 'running').map((s) => s.missionId);
+  ipcMain.handle('settings:tmp-scan', () => {
+    const r = scanTmp(config.runsDir, 14, busyMissions());
+    return { total: mb(r.totalBytes), totalFiles: r.totalFiles, old: mb(r.oldBytes), oldFiles: r.oldFiles.length, days: r.days };
+  });
+  ipcMain.handle('settings:tmp-clean', async () => {
+    const r = scanTmp(config.runsDir, 14, busyMissions());
+    let moved = 0;
+    let bytes = 0;
+    for (const f of r.oldFiles) {
+      try {
+        const size = statSync(f).size;
+        await shell.trashItem(f);
+        moved++;
+        bytes += size;
+      } catch {
+        // 못 옮긴 파일은 그대로 둔다
+      }
+    }
+    return { ok: true, message: moved ? `${r.days}일 넘은 임시 파일 ${moved}개(${mb(bytes)})를 휴지통으로 옮겼어요.${moved < r.oldFiles.length ? ` ${r.oldFiles.length - moved}개는 옮기지 못해 그대로 뒀어요.` : ''}` : '옮길 파일이 없어요.' };
   });
   ipcMain.handle(IPC.setupCheckFolder, (_e, zone: unknown, p: unknown) => setup.checkFolder(zone === 'personal' ? 'personal' : 'work', String(p ?? '')));
   ipcMain.handle(IPC.setupPickFolder, async (_e, zone: unknown, current: unknown) => {

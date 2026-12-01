@@ -371,6 +371,12 @@ const api: RanoApi = {
   setMissionConnectors(missionId: string, names: string[]): Promise<any> {
     return ipcRenderer.invoke('connectors:set-mission', String(missionId ?? ''), Array.isArray(names) ? names.filter((x) => typeof x === 'string').slice(0, 30) : []);
   },
+  tmpScan(): Promise<any> {
+    return ipcRenderer.invoke('settings:tmp-scan');
+  },
+  tmpClean(): Promise<any> {
+    return ipcRenderer.invoke('settings:tmp-clean');
+  },
   toolsStatus(): Promise<any> {
     return ipcRenderer.invoke('tools:status');
   },

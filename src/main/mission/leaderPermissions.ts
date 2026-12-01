@@ -34,7 +34,8 @@ import { classifyBash, type BashDecision, type BashKind, type BashRisk, type Bas
 import { CODE_MAP_FILE } from './leaderPrompt.js';
 import { fileKey } from '../approvals/approvalQueue.js';
 import { isConnectorSensitiveRead, isConnectorReadTool } from '../connectors/readTools.js';
-import { trustedDbRead } from './dbRead.js';
+import { appReadQuery, trustedDbRead } from './dbRead.js';
+import { connectorToolLabel, KOREAN_NUDGE, looksEnglish } from './koreanCheck.js';
 import { missionTmpDir } from './missionTmp.js';
 
 export const SUBAGENT_TOOL = 'Agent'; // sdk.d.ts BUILTIN_TOOL_NAMES 기준 서브에이전트 호출 도구 이름
@@ -616,6 +617,8 @@ export interface ApprovalAsk {
   trustedSync?: boolean; // 믿는 미션의 앞으로 감기 받기(git pull·merge --ff-only)뿐인지: 다른 과제 경고를 거친 뒤 바로 허용
   netHosts?: string[]; // Bash 명령이 curl 로 여는 사이트(호스트). 승인되면 이 과제 동안 같은 사이트 읽기(GET)는 다시 묻지 않는다
   logTarget?: string; // Bash 기록용: 프로그램 끄기·지우기·인터넷 전송의 대상(끌 이름·지울 경로·보낼 호스트). 비밀 가림
+  readQueryFiles?: Record<string, boolean>; // 그 명령이 만들거나 돌린 서버 안 임시 스크립트(파일 → 읽기 전용 선언 있음). 승인되면 이 과제 동안 확인된 스크립트로 적어 둔다
+  readQueryKey?: string; // 운영 앱 안 읽기 전용 조회 꼴(외부 연결): 승인되면 이 과제 동안 같은 앱의 같은 꼴은 다시 묻지 않는다 (0.9.22)
   gitWide?: string[]; // Bash 명령에 든 작업 폴더 전체를 바꾸는 git 명령(stash·pull·checkout 등). 다른 과제가 돌 때 경고 카드로 (H4-A)
 }
 
@@ -966,12 +969,12 @@ export function decideConnectorTool(
     reason: sensitiveRead ? `${conn.label} 민감한 정보 읽기 승인 필요: ${tool}` : `${conn.label} 쓰기 승인 필요: ${tool}`,
     ask: {
       kind: 'external',
-      title: background ? `${conn.label}에서 뒤에서 계속 돌리기: ${tool.replace(/_/g, ' ')}` : sensitiveRead ? `${conn.label}에서 민감한 정보 읽기: ${tool.replace(/_/g, ' ')}` : `${conn.label}에 쓰기: ${tool.replace(/_/g, ' ')}`,
+      title: background ? `${conn.label}에서 뒤에서 계속 돌리기: ${connectorToolLabel(tool)}` : sensitiveRead ? `${conn.label}에서 민감한 정보 읽기: ${connectorToolLabel(tool)}` : `${conn.label}에 쓰기: ${connectorToolLabel(tool)}`,
       what: background
-        ? `${conn.label}에서 '${tool}' 작업으로 서버 안에 뒤에서 계속 도는 명령을 띄우려고 해요. 사용자들이 쓰는 서버라면 도는 동안 느려질 수 있어요`
+        ? `${conn.label}에서 '${connectorToolLabel(tool)}' 작업으로 서버 안에 뒤에서 계속 도는 명령을 띄우려고 해요. 사용자들이 쓰는 서버라면 도는 동안 느려질 수 있어요`
         : sensitiveRead
-          ? `${conn.label}에서 '${tool}' 로 설정·비밀에 가까운 정보를 읽으려고 해요 (바뀌는 것은 없어요. 읽은 내용이 리더에게 보여요)`
-          : `${conn.label}에서 '${tool}' 작업을 하려고 해요 (다른 사람도 보는 곳이 바뀔 수 있어요)`,
+          ? `${conn.label}에서 '${connectorToolLabel(tool)}' 로 설정·비밀에 가까운 정보를 읽으려고 해요 (바뀌는 것은 없어요. 읽은 내용이 리더에게 보여요)`
+          : `${conn.label}에서 '${connectorToolLabel(tool)}' 작업을 하려고 해요 (다른 사람도 보는 곳이 바뀔 수 있어요)`,
       detail: `연결: ${conn.label} (${server})\n작업: ${tool}\n\n보낼 내용(앞부분):\n${redactPreview(shown, 160, 8000)}`,
     },
   };
@@ -988,6 +991,35 @@ const TRUST_ASK_REASON = /밖|비밀|차단|git|sudo|권한|바로가기|알 수
 const TRUST_ASK_RISKS = new Set(['kill', 'network', 'mode', 'delete']);
 /** 리포 안이라도 승인함으로 보내는 곳: git 내부(.git: 훅·설정), 에이전트 설정(.claude) */
 const TRUST_ASK_PATH = /(^|\/)\.(git|claude)(\/|$)/;
+
+/**
+ * 미션 기억 폴더(<미션 홈>/memory) 바로 아래 .md 파일에 "덧붙이기만" 하는 쓰기인지.
+ * - Edit: 바꾼 뒤 글이 바꾸기 전 글을 그대로 품고 있을 때(앞·뒤·가운데에 더하기만), 모두 바꾸기 아님
+ * - Write: 파일이 없을 때(새 기억 파일), 또는 새 내용이 지금 내용을 그대로 품고 있을 때
+ * 바로가기로 다른 곳을 가리키면 아니다.
+ */
+export function memoryAppend(mission: MissionConfig, toolName: string, input: Record<string, unknown>, candidates: string[]): boolean {
+  const dir = path.join(mission.home, 'memory');
+  if (!candidates.length || !candidates.every((c) => path.dirname(c) === dir || path.dirname(c) === real(dir))) return false;
+  const file = candidates[0];
+  if (!/\.md$/.test(file) || path.basename(file).startsWith('.')) return false;
+  if (toolName === 'Edit') {
+    const before = typeof input.old_string === 'string' ? input.old_string : '';
+    const after = typeof input.new_string === 'string' ? input.new_string : '';
+    return !input.replace_all && before.length > 0 && after.length > before.length && after.includes(before);
+  }
+  if (toolName === 'Write') {
+    const next = typeof input.content === 'string' ? input.content : '';
+    if (!existsSync(file)) return next.length > 0;
+    try {
+      const now = readFileSync(file, 'utf-8').trimEnd();
+      return next.length > now.length && next.includes(now);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 /** 믿는 미션에서 이 경로 쓰기를 바로 허용하는지: 원래·실제 경로 모두 작업 리포 안이고 .git·.claude 밖 */
 export function trustedRepoPath(mission: MissionConfig, abs: string): boolean {
@@ -1021,15 +1053,16 @@ function trustedRisk(r: { kind: string; program: string; targets: string[] }, co
       !CURL_SENDS.test(command) &&
       !PIPE_TO_CODE.test(command) &&
       // 이 맥 안 주소: 읽기만(파일로 남기지 않음). 이 과제에서 사용자가 승인한 사이트: 읽어서 파일로 받기(-o)까지(받는 곳은 쓰기 경로 판단을 그대로 거친다)
+      // (0.9.22) 이 맥 안 주소도 받은 화면을 파일로 담기(-o)까지: 받는 곳은 쓰기 경로 판단(임시·시안 폴더 안)을 그대로 거친다
       (r.targets.every((t) => TRUST_LOCAL_HOST.test(t))
-        ? !CURL_WRITES.test(command.replace(/\s(-o|--output)\s+\/dev\/null\b/g, ' '))
+        ? !CURL_NON_OUTPUT_WRITES.test(command)
         : !!okHosts && r.targets.every((t) => okHosts.has(t) || TRUST_LOCAL_HOST.test(t)) && !CURL_NON_OUTPUT_WRITES.test(command))
     );
   return false;
 }
 
 /** 믿는 미션에서 넘어갈 수 있는 판단 근거: 커밋에 넣을 파일 고르기(git add 파일 이름. 커밋은 그대로 승인. -A·. 은 앞에서 막힘), 원격 최신 이력 받기(git fetch. 작업 파일은 안 바뀜), 개발 서버 끄기·이 맥 안 주소 확인 */
-const TRUST_OK_REASON = /^(git add \(파일 이름\)|git fetch \(받아오기\)|git (merge|pull)( \S+)? \(받아오기\)|git apply --cached \(담기\)|pkill \(판단이 필요한 명령\)|curl \(판단이 필요한 명령\))$/;
+const TRUST_OK_REASON = /^(git add \(파일 이름\)|git ls-remote \(원격 가지 이름 읽기\)|git fetch \(받아오기\)|git (merge|pull)( \S+)? \(받아오기\)|git apply --cached \(담기\)|pkill \(판단이 필요한 명령\)|curl \(판단이 필요한 명령\))$/;
 
 // ---- 믿는 미션의 "아는 명령"만 바로 (H1-A, 2026-11-15 사용자 결정) ----
 // 믿는 미션이라도 ① 앱이 모르는 프로그램 ② 명령 글에 코드를 넣어 돌리기(node -e, python -c, sh -c, osascript, 파이프로 셸에 넘기기)
@@ -1650,6 +1683,8 @@ export function decideApprovalStage(
     // 미션 코드 지도(라노 데이터 폴더 안, 작업 리포 밖): 다시 읽기를 줄이려고 리더가 과제 끝에 갱신. 앱이 미션 기억으로 자동 커밋한다
     if (toolName !== 'NotebookEdit' && candidates.every((c) => c === path.join(mission.home, 'memory', CODE_MAP_FILE)))
       return { type: 'allow', reason: `코드 지도 갱신: ${abs}` };
+    // 미션 기억 폴더의 글 파일에 덧붙이기(결정 기록에 한 줄 더하기, 새 기억 파일 만들기): 믿는 미션은 묻지 않는다. 있던 내용을 고치거나 지우면 그대로 승인함 (0.9.22, 2026-12-01 사용자 결정)
+    if (trust && memoryAppend(mission, toolName, input, candidates)) return { type: 'allow', reason: `미션 기억에 덧붙이기(${toolName}): ${abs}` };
     if (insideSome(mission.readonlyRefs)) return { type: 'deny', reason: `참고 폴더 쓰기: ${abs}`, message: MSG_REFS };
     // 이 미션 임시 폴더(~/rano/runs/tmp/<미션>): 조회 스크립트·결과를 잠깐 두는 곳이라 파일 쓰기 도구도 묻지 않는다 (0.9.3 결정, 0.9.12 에 Write·Edit 까지)
     if (toolName !== 'NotebookEdit' && insideAll([missionTmpDir(config, mission.id)])) return { type: 'allow', reason: `미션 임시 폴더 안 쓰기(${toolName}): ${abs}` };
@@ -1895,6 +1930,8 @@ export class LeaderGuard {
   private readonly taskModels = new Map<string, Record<string, MemberModel>>(); // 과제 → 역할별로 승인된 모델
   private readonly commandGrants = new Map<string, CommandGrant[]>(); // 과제 → 실행 목록 승인
   private readonly soloTasks = new Set<string>(); // 빠른 모드(리더 혼자) 과제
+  private readonly readQueryGrants = new Map<string, Set<string>>(); // 과제 → 사용자가 한 번 승인한 "운영 앱 안 읽기 전용 조회"(도구:앱). 같은 꼴은 다시 묻지 않는다 (0.9.22)
+  private readonly readQueryFiles = new Map<string, Record<string, boolean>>(); // 과제:도구:앱 → 읽기 조회 꼴로 확인된 서버 안 임시 스크립트
   private readonly netGrants = new Map<string, Set<string>>(); // 과제 → 사용자가 승인한 사이트(호스트). 믿는 미션에서 같은 사이트 읽기는 다시 묻지 않는다
   private readonly reviewCalls = new Map<string, number>(); // 과제 → 검수 역할을 부른 횟수
   private readonly deleteGrants = new Map<string, string[]>(); // 과제 → 리더 확인 승인으로 지워도 되는 위치(실제 경로)
@@ -1919,6 +1956,8 @@ export class LeaderGuard {
     this.task = task;
     this.memberTask.clear();
     this.lastText.clear();
+    this.saidEnglish = false;
+    this.nudges = 0;
   }
 
   currentTask() {
@@ -2112,6 +2151,15 @@ export class LeaderGuard {
     const t = text.trim();
     if (t) this.userNotes.push(t.length > 2000 ? `${t.slice(0, 2000)}…` : t);
   }
+  private saidEnglish = false;
+  private nudges = 0;
+  /** 리더의 직전 말이 영어였으면 한국어 안내를 한 번 꺼낸다. 아니면 빈 글 */
+  takeLanguageNudge(): string {
+    if (!this.saidEnglish || this.nudges >= 4) return '';
+    this.saidEnglish = false;
+    this.nudges++;
+    return KOREAN_NUDGE;
+  }
   /** 쌓인 말을 꺼내고 비운다. 없으면 빈 글 */
   takeUserNotes(): string {
     if (!this.userNotes.length) return '';
@@ -2123,6 +2171,8 @@ export class LeaderGuard {
   noteText(key: string, text: string, role?: string) {
     const t = text.trim();
     if (!t) return;
+    // 리더가 영어로 말하면 다음 도구 직후에 한국어로 말하라고 알린다(과제마다 4번까지) (0.9.22)
+    if (key === 'leader') this.saidEnglish = looksEnglish(t, 20);
     this.lastText.set(key, t);
     if (role) this.lastText.set(`role:${role}`, t);
   }
@@ -2198,6 +2248,29 @@ export class LeaderGuard {
       if (ext.type === 'ask' && trustedDbRead(mission, toolName, input)) return { type: 'allow', reason: '믿는 미션, 운영 DB 읽기 조회' };
       // 기획 결정 전의 외부 연결 호출은 막지 않고 승인함으로 보낸다: 안을 만들려면 운영 자료를 먼저 읽어야 할 때가 많고, 사용자가 카드에서 내용을 보고 정한다 (0.9.16)
       if (ext.type === 'ask' && mission.stagePolicy === 'readOnly') return { type: 'deny', reason: `읽기 전용 미션 외부 쓰기: ${toolName}`, message: '이 미션은 읽기만 해요. 외부 서비스에 쓰는 일은 보고에 적어 주세요.' };
+      // 운영 앱 안 읽기 전용 조회 꼴: 사용자가 한 번 승인하면 이 과제 동안 같은 앱의 같은 꼴은 다시 묻지 않는다. 읽기만 하는 과제에서도 카드로 묻는다 (0.9.22, 2026-12-01 사용자 결정)
+      const app0 = typeof input[mission.dbRead?.appField ?? 'app_name'] === 'string' ? String(input[mission.dbRead?.appField ?? 'app_name']) : '';
+      const fileKey0 = this.task ? `${this.task.id}:${toolName}:${app0}` : '';
+      const rq = ext.type === 'ask' ? appReadQuery(mission, toolName, input, this.readQueryFiles.get(fileKey0) ?? {}) : null;
+      if (rq && ext.ask) {
+        const key = `${toolName}:${rq.app}`;
+        if (this.task && this.readQueryGrants.get(this.task.id)?.has(key)) {
+          this.readQueryFiles.set(fileKey0, { ...(this.readQueryFiles.get(fileKey0) ?? {}), ...rq.files });
+          return { type: 'allow', reason: `이 과제에서 승인된 운영 앱 안 읽기 전용 조회: ${rq.app}` };
+        }
+        const label = config.connectors?.[toolName.split('__')[1] ?? '']?.label ?? '외부 연결';
+        return {
+          ...ext,
+          reason: `${label} 운영 앱 안 읽기 전용 조회 승인 필요: ${rq.app}`,
+          ask: {
+            ...ext.ask,
+            title: `${label} 운영 앱 안에서 읽기 조회: ${rq.app}`,
+            what: `${rq.app} 앱 안에서 스크립트로 운영 자료를 읽기 전용으로 조회하려고 해요 (읽기 전용 거래로 열어 바뀌는 것은 없어요). 승인하면 이 과제 동안 이 앱의 같은 꼴 읽기 조회는 다시 묻지 않아요`,
+            readQueryKey: key,
+            readQueryFiles: rq.files,
+          },
+        };
+      }
       if (ext.type === 'ask' && this.isReadOnlyTask()) return { type: 'deny', reason: `읽기만 하는 과제에서 외부 쓰기: ${toolName}`, message: MSG_READ_TASK };
       return ext;
     }
@@ -2292,7 +2365,7 @@ export class LeaderGuard {
     const taskId = this.task?.id;
     // 명령(Bash) 요청은 "다시 묻지 않기"를 보지도 만들지도 않는다: 파일 기억이 있어도 그 파일로 출력하는 명령은 다시 묻는다
     const isBash = toolName === 'Bash' || !!ask.bash;
-    const scope = isBash ? null : rememberScope(ask, toolName, whoInfo);
+    const scope = isBash || ask.readQueryKey ? null : rememberScope(ask, toolName, whoInfo);
     if (scope && taskId && approvals?.isGranted(taskId, scope.key)) {
       this.record(whoInfo.logName, toolName, 'allow', `이번 과제 동안 다시 묻지 않기로 승인된 범위: ${scope.key}`);
       return { behavior: 'allow', updatedInput: input };
@@ -2336,6 +2409,13 @@ export class LeaderGuard {
     if (d.decision === 'approve') {
       rec('allow', `사용자 승인(${d.id})${d.rememberFile && !isBash ? ', 이번 과제 동안 다시 묻지 않기' : ''}`);
       this.activity(whoInfo.label, `승인됨: ${ask.title}`);
+      if (taskId && ask.readQueryKey) {
+        const set = this.readQueryGrants.get(taskId) ?? new Set<string>();
+        set.add(ask.readQueryKey);
+        this.readQueryGrants.set(taskId, set);
+        const fk = `${taskId}:${ask.readQueryKey}`;
+        this.readQueryFiles.set(fk, { ...(this.readQueryFiles.get(fk) ?? {}), ...(ask.readQueryFiles ?? {}) });
+      }
       if (isBash && taskId && ask.netHosts?.length) {
         const set = this.netGrants.get(taskId) ?? new Set<string>();
         for (const h of ask.netHosts) set.add(h);
@@ -2398,7 +2478,7 @@ export class LeaderGuard {
               }
               if (d.type === 'allow' && /^mcp__/.test(input.tool_name) && !input.tool_name.startsWith(LEADER_TOOL_PREFIX)) {
                 const [, srv, tl] = input.tool_name.split('__');
-                this.activity(whoInfo.label, `${config.connectors?.[srv]?.label ?? srv}에서 읽음: ${tl}`);
+                this.activity(whoInfo.label, `${config.connectors?.[srv]?.label ?? srv}에서 읽음: ${connectorToolLabel(tl ?? '')}`);
               }
               if (d.type === 'ask') {
                 // 승인함은 canUseTool 에서 기다린다(훅에는 시간 제한이 있음)
@@ -2428,9 +2508,10 @@ export class LeaderGuard {
               const input = raw as PostToolUseHookInput;
               if (input.hook_event_name !== 'PostToolUse' || input.agent_id) return {};
               const notes = this.takeUserNotes();
-              if (!notes) return {};
-              this.activity('앱', '사용자가 덧붙인 말을 리더가 받았어요');
-              return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: notes } };
+              const nudge = this.takeLanguageNudge();
+              if (!notes && !nudge) return {};
+              if (notes) this.activity('앱', '사용자가 덧붙인 말을 리더가 받았어요');
+              return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: [notes, nudge].filter(Boolean).join('\n\n') } };
             },
           ],
         },
@@ -2493,7 +2574,7 @@ export function rememberScope(ask: ApprovalAsk, toolName: string, _who?: { label
   }
   if (ask.kind === 'external' && toolName.startsWith('mcp__')) {
     const tool = toolName.split('__').slice(2).join('__');
-    return { key: `ext:${toolName}`, label: `이번 과제 동안 이 연결의 ${tool} 도구는 다시 묻지 않기` };
+    return { key: `ext:${toolName}`, label: `이번 과제 동안 이 연결의 '${connectorToolLabel(tool)}' 도구는 다시 묻지 않기` };
   }
   return null;
 }

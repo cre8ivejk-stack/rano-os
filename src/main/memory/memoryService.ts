@@ -4,6 +4,9 @@ import path from 'node:path';
 import type { Emit, MemoryFile, MemoryServiceApi, RanoConfig } from '../../shared/types.js';
 import { autoCommit } from './autoCommit.js';
 
+/** 이보다 긴 파일을 80% 아래로 줄이면 줄이기 전 내용을 보관한다 */
+const ARCHIVE_MIN = 6000;
+
 export class MemoryService implements MemoryServiceApi {
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -48,6 +51,20 @@ export class MemoryService implements MemoryServiceApi {
     const why = String(reason ?? '').replace(/\s+/g, ' ').trim() || '이유 없음';
 
     await fs.mkdir(this.config.memoryDir, { recursive: true });
+    // 긴 기억 파일을 크게 줄여 정리할 때는 줄이기 전 내용을 archive 폴더에 날짜를 붙여 보관한다 (0.9.22)
+    try {
+      const before = await fs.readFile(file, 'utf-8');
+      if (before.length > ARCHIVE_MIN && content.length < before.length * 0.8) {
+        const d = new Date();
+        const p2 = (n: number) => String(n).padStart(2, '0');
+        const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
+        const dir = path.join(this.config.memoryDir, 'archive');
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, `${name.replace(/\.md$/, '')}-${stamp}.md`), before, 'utf-8');
+      }
+    } catch {
+      // 처음 만드는 파일이거나 보관에 실패해도 저장은 계속한다(자동 저장 기록에도 앞 내용이 남는다)
+    }
     const tmp = path.join(this.config.memoryDir, `.${name}.${process.pid}.${Date.now()}.tmp`);
     try {
       await fs.writeFile(tmp, content, 'utf-8');

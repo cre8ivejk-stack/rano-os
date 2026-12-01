@@ -1234,6 +1234,11 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
               if (ctx.isBlocked(abs) || /(^|\/)\.env(\.|$)/.test(m[1])) out.blockedPaths.push(abs);
             }
           }
+        } else if (sub === 'ls-remote' && rest.every((a) => /^(--heads|--tags|--refs|-h|-t|-q|--quiet)$/.test(a) || (!a.startsWith('-') && remotesAt(gitCwd).includes(a))) && nonOptions(rest).length === 1) {
+          // 등록된 원격의 가지·꼬리표 이름만 읽기: 작업 폴더는 안 바뀐다 (0.9.22)
+          bump('command', 'git ls-remote (원격 가지 이름 읽기)');
+        } else if (sub === 'config' && ((rest.length === 1 && /^user\.(name|email)$/.test(rest[0])) || (rest.length === 2 && rest[0] === '--get' && /^user\.(name|email)$/.test(rest[1])))) {
+          // 커밋 작성자 이름·메일 읽기만(git config user.name): 설정을 바꾸지 않고, 원격 주소(토큰이 있을 수 있음)는 읽지 않는다 (0.9.22)
         } else if (sub === 'fetch' && syncGitArgs('fetch', rest, remotesAt(gitCwd))) {
           bump('command', 'git fetch (받아오기)');
           syncBumps++;
