@@ -9,6 +9,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import path from 'node:path';
 import type { RanoConfig, SkillInfo, SkillPreview, SkillSuggestion, ToolsStatus } from '../../shared/types.js';
 import { readRaw, writeRaw } from '../admin/paths.js';
+import { extractTarSubdir } from './tarball.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,60}$/;
 const MAX_FILES = 80;
@@ -248,8 +249,36 @@ export function recommendSkills(need: string, limit = 5): SkillSuggestion[] {
 // ---------- 가져오기 ----------
 async function fetchJson(url: string): Promise<any> {
   const r = await fetch(url, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'rano-os' }, signal: AbortSignal.timeout(20_000) });
-  if (!r.ok) throw new Error(`GitHub 응답 ${r.status}`);
+  if (!r.ok) {
+    if (r.status === 403 || r.status === 429) throw new GithubBusy();
+    if (r.status === 404) throw new Error('그 GitHub 주소를 찾지 못했어요. 주소를 다시 확인해 주세요');
+    throw new Error(`GitHub 에서 받지 못했어요 (응답 ${r.status})`);
+  }
   return r.json();
+}
+
+/** GitHub 목록 조회 한도(로그인 없이 한 시간 60번, 같은 인터넷 주소끼리 함께 셈)에 걸렸을 때 */
+class GithubBusy extends Error {}
+
+const MAX_TARBALL = 60 * 1024 * 1024;
+
+/** 목록 조회 한도에 걸렸을 때: 한도가 없는 저장소 묶음을 받아 그 폴더만 꺼낸다 */
+async function fetchGithubTarball(owner: string, repo: string, ref: string, sub: string, dst: string): Promise<void> {
+  const r = await fetch(`https://codeload.github.com/${owner}/${repo}/tar.gz/${encodeURIComponent(ref)}`, {
+    headers: { 'User-Agent': 'rano-os' },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (r.status === 404) throw new Error('그 GitHub 주소를 찾지 못했어요. 주소를 다시 확인해 주세요');
+  if (!r.ok || !r.body) throw new Error('GitHub 가 지금 요청을 받지 않아요. 잠시 뒤 다시 눌러 주세요');
+  const chunks: Buffer[] = [];
+  let got = 0;
+  for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
+    got += c.length;
+    if (got > MAX_TARBALL) throw new Error('저장소가 너무 커서 받지 못했어요. 스킬 폴더를 내려받아 "폴더 고르기"로 넣어 주세요');
+    chunks.push(Buffer.from(c));
+  }
+  const n = extractTarSubdir(Buffer.concat(chunks), sub, dst, { maxFiles: MAX_FILES, maxTotal: MAX_TOTAL });
+  if (!n) throw new Error('그 주소에서 스킬 폴더를 찾지 못했어요. 주소를 다시 확인해 주세요');
 }
 
 /** github.com/<owner>/<repo>/tree/<ref>/<path> 를 받아 임시 폴더에 내려받는다 */
@@ -275,7 +304,13 @@ async function fetchGithub(url: string, dst: string): Promise<void> {
       }
     }
   };
-  await get(sub, dst);
+  try {
+    await get(sub, dst);
+  } catch (e) {
+    if (!(e instanceof GithubBusy)) throw e;
+    rmSync(dst, { recursive: true, force: true });
+    await fetchGithubTarball(owner, repo, ref, sub, dst);
+  }
 }
 
 export async function previewSkill(source: string): Promise<{ ok: true; preview: SkillPreview } | { ok: false; message: string }> {
