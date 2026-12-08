@@ -7,6 +7,7 @@ import type {
   AdminResult,
   FolderInspection,
   MemoryServiceApi,
+  MissionApprovalRules,
   MissionDraft,
   MissionSummary,
   RanoConfig,
@@ -17,6 +18,7 @@ import type {
   WriteMode,
 } from '../../shared/types.js';
 import { expandHome } from '../config.js';
+import { normalizeRules } from '../mission/userRules.js';
 import { inspectFolder, type InspectContext } from './folderInspect.js';
 import { cell, exists, isInside, readRaw, resolveIn, shrinkHome, today, writeRaw, zoneRoot, zoneText } from './paths.js';
 import { savePoolRole, scanRoles } from './rolePool.js';
@@ -43,6 +45,10 @@ export interface OrgAdminApi {
   missionDocs(id: string): MissionDoc[];
   /** 기다리던 설정이 반영됐다고 알린다(본체가 부름) */
   applied(id: string): void;
+  /** 맞춤 조각 ③: 그 미션의 승인 규칙(다듬은 값). 미션이 없으면 null */
+  getApprovalRules(missionId: string): MissionApprovalRules | null;
+  /** 맞춤 조각 ③: 그 미션의 승인 규칙만 바꿔 저장하고 켜 둔 앱에 반영해 본다. 미션의 다른 설정은 건드리지 않는다 */
+  setApprovalRules(missionId: string, rules: MissionApprovalRules): Promise<AdminResult>;
 }
 
 /** rano.json 미션 → 쓰기 방식 */
@@ -527,7 +533,57 @@ export function createOrgAdmin(deps: OrgAdminDeps): OrgAdminApi {
       };
     });
 
+  // 맞춤 조각 ③ 승인 규칙: rano.json 에서 그 미션의 approvalRules 만 바꾼다. 조이기만 하는 규칙이라 쓰기 방식·믿는 미션 기록은 건드리지 않는다
+  const setApprovalRules = (id: string, rules: MissionApprovalRules): Promise<AdminResult> =>
+    serial(async () => {
+      let raw: any;
+      try {
+        raw = await readRaw(rootDir);
+      } catch {
+        return { ok: false, message: '설정 파일(rano.json)을 읽지 못했어요' };
+      }
+      const m = rawMissions(raw).find((x) => x?.id === id);
+      if (!m) return { ok: false, message: '그 미션을 찾을 수 없어요' };
+      const name = String(m.name ?? id);
+      const next = normalizeRules(rules);
+      if (JSON.stringify(normalizeRules(m.approvalRules)) === JSON.stringify(next) && m.approvalRules !== undefined)
+        return { ok: true, id, message: '바뀐 내용이 없어요' };
+      m.approvalRules = next;
+      try {
+        await writeRaw(rootDir, raw);
+      } catch {
+        return { ok: false, message: '설정 파일(rano.json)을 저장하지 못했어요. 잠시 뒤 다시 해 주세요' };
+      }
+      changed.add(id);
+      let how: 'applied' | 'waiting' | 'no' = 'no';
+      try {
+        how = deps.hotApply?.(id) ?? 'no';
+      } catch {
+        how = 'no';
+      }
+      if (how !== 'no') {
+        changed.delete(id);
+        if (how === 'waiting') waitingApply.add(id);
+        else waitingApply.delete(id);
+        return {
+          ok: true,
+          id,
+          needsRestart: false,
+          message:
+            how === 'applied'
+              ? `「${name}」의 승인 규칙을 고쳤고 바로 반영했어요. 지금부터 새 규칙으로 일해요`
+              : `「${name}」의 승인 규칙을 고쳤어요. 지금 진행 중인 과제는 그대로 가고, 끝나면 앱을 다시 켜지 않아도 반영돼요`,
+        };
+      }
+      return { ok: true, id, needsRestart: true, message: `「${name}」의 승인 규칙을 고쳤어요. 앱을 다시 시작하면 반영돼요` };
+    });
+
   return {
+    getApprovalRules: (id) => {
+      const m = rawMissions(rawSync()).find((x) => x?.id === id);
+      return m ? normalizeRules(m.approvalRules) : null;
+    },
+    setApprovalRules,
     missions: () => {
       const raw = rawSync();
       return rawMissions(raw)

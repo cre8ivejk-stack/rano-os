@@ -186,6 +186,12 @@ const TOOL_LABELS: Record<string, string> = {
   propose_mission: '미션 구성안 만드는 중',
   open_mission_proposal: '구성안 여는 중',
   recommend_skills: '스킬 찾아보는 중',
+  propose_widget: '맞춤 칸 구성안 만드는 중',
+  widgets_show: '맞춤 칸 읽는 중',
+  propose_automation: '때맞춰 하는 일 구성안 만드는 중',
+  automations_show: '때맞춰 하는 일 읽는 중',
+  propose_rule: '승인 규칙 구성안 만드는 중',
+  rules_show: '승인 규칙 읽는 중',
 };
 
 export function toolLabel(name: string): string {

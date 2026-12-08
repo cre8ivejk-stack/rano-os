@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { ConnectorConfig, MissionConfig, RanoConfig, RanoEffort, Zone, ZoneConfig } from '../shared/types.js';
+import { normalizeRules } from './mission/userRules.js';
 
 export function expandHome(p: string): string {
   if (p === '~') return homedir();
@@ -160,6 +161,9 @@ export function loadConfig(rootDir: string = defaultRootDir()): RanoConfig {
               }
             : undefined,
         connectors: Array.isArray(m.connectors) ? m.connectors.filter((x: unknown) => typeof x === 'string') : [],
+        // 맞춤 조각 ③ 승인 규칙: 잘못 적힌 항목은 버리고 늘 채워 둔다(조이기만 하는 규칙이라 어떤 값이 와도 허용이 늘지 않는다).
+        // 늘 채워 두어야 켜 둔 앱에 반영할 때(같은 객체에 덮어쓰기) 지운 규칙도 함께 반영된다
+        approvalRules: normalizeRules(m.approvalRules),
       }),
     ),
     raw,

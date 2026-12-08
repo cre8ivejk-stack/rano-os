@@ -1,6 +1,7 @@
 // 휴대폰에서 라노와 대화하기: 텔레그램 봇 연결.
 // 맥이 텔레그램 서버에 먼저 접속해 메시지를 가져온다(긴 기다림 getUpdates). 맥에 들어오는 문(포트)은 열지 않는다.
 // 짝지은 텔레그램 대화방(chat id) 하나에서 온 메시지만 받는다. 봇 열쇠(토큰)는 맥 키체인으로 암호화해 데이터 폴더에만 둔다.
+import { redactCommand } from '../mission/leaderPermissions.js';
 import { randomInt } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -334,6 +335,13 @@ export class TelegramBridge {
     this.sendTyping();
     const r = await this.deps.sendToRano(text || (docFile ? '(파일)' : '(사진)'), attachments);
     if (!r.ok) await this.say(r.message ?? '라노에게 전하지 못했어요.');
+  }
+
+  /** 맞춤 조각(때맞춰 하는 일)의 휴대폰 알림. 짝지은 대화방이 없거나 보내지 못하면 false */
+  async notifyText(text: string): Promise<boolean> {
+    if (!this.saved?.chatId) return false;
+    const id = await this.say(redactCommand(String(text ?? '')).slice(0, MAX_TEXT)).catch(() => undefined);
+    return id !== undefined;
   }
 
   // ---------- 앱에서 일어난 일 → 휴대폰 ----------

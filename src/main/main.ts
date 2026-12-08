@@ -31,6 +31,13 @@ import { TodoStore } from './todo/todoStore.js';
 import { createTodoMcpServer } from './todo/todoTools.js';
 import { createOrgAdmin } from './admin/orgAdmin.js';
 import { createOrgMcpServer } from './admin/ranoOrgTools.js';
+import { WidgetStore } from './pieces/widgetStore.js';
+import { widgetTools } from './pieces/widgetTools.js';
+import { AutomationEngine } from './pieces/automationEngine.js';
+import { automationTools } from './pieces/automationTools.js';
+import { RuleService } from './pieces/ruleService.js';
+import { ruleTools } from './pieces/ruleTools.js';
+import { redactCommand } from './mission/leaderPermissions.js';
 import { today, zoneText } from './admin/paths.js';
 import { checkTrustAtStart, trustNoticeText } from './admin/trustLog.js';
 import { createSetup } from './setup.js';
@@ -57,9 +64,20 @@ let dispatcherForQuit: MissionDispatcher | null = null;
 const leadersForQuit: MissionLeaderApi[] = [];
 
 let mobile: TelegramBridge | null = null; // 휴대폰(텔레그램) 연결
+let widgets: WidgetStore | null = null; // 맞춤 조각 ① 화면 조각
+let autoTap: ((e: RanoUiEvent) => void) | null = null; // 맞춤 조각 ② 때맞춰 하는 일: 화면으로 가는 일에서 계기를 읽는다
+let autosForQuit: AutomationEngine | null = null;
+/** 이 자료가 바뀌면 화면 조각도 다시 채운다 */
+const WIDGET_FEEDS = new Set(['works', 'todos', 'approvals', 'outputs', 'mission']);
 
 function emit(e: RanoUiEvent) {
   win?.webContents.send(IPC.event, e);
+  if (WIDGET_FEEDS.has(e.kind)) widgets?.refresh();
+  try {
+    autoTap?.(e);
+  } catch {
+    // 때맞춰 하는 일의 실패가 앱을 막지 않게 한다
+  }
   try {
     mobile?.onEvent(e);
   } catch {
@@ -174,11 +192,22 @@ async function boot() {
     }
     return 'applied';
   };
+  let ruleService: RuleService | null = null; // 맞춤 조각 ③ 승인 규칙 (아래에서 만든다)
   const org = createOrgAdmin({ config, memory, activeMissionIds: config.missions.map((m) => m.id), hotApply: applyMissionEdit });
+  // 맞춤 조각 ③ 승인 규칙: 미션마다 더 조이는 규칙(꼭 묻기·막기)과, 믿는 미션이 묻지 않는 꼴을 다시 묻게 끄기. 푸는 길은 없다
+  const rules = new RuleService({
+    org,
+    missions: () => config.missions.map((m) => ({ id: m.id, name: m.name, trusted: m.stagePolicy === 'approval' && m.trustRepo === true })),
+    emit,
+  });
+  ruleService = rules;
   const applyTimer = setInterval(() => {
     for (const id of [...pendingApply]) {
       try {
-        if (applyMissionEdit(id) === 'applied') org.applied(id);
+        if (applyMissionEdit(id) === 'applied') {
+          org.applied(id);
+          ruleService?.applied(id);
+        }
       } catch {
         // 다음 번에 다시 본다
       }
@@ -241,6 +270,65 @@ async function boot() {
       .filter((m) => !missionId || m.id === missionId)
       .map((m) => `### ${m.name}\n${describeTerminalSessions(terminalOf(m), true)}`)
       .join('\n\n') || '(등록된 미션 없음)';
+  // 맞춤 조각 ① 화면 조각: 앱이 가진 자료를 보기만 하는 작은 칸. 설정 글은 데이터 폴더 widgets/ 에 둔다
+  const widgetStore = new WidgetStore({
+    rootDir: config.rootDir,
+    sources: async () => ({
+      works: works.list(),
+      todos: todos.list(),
+      approvals: approvals.list(),
+      outputs: outputs.list(),
+      missions: dispatcher.statuses(),
+      usage: usageSummary(Object.fromEntries(config.missions.map((m) => [m.id, m.name]))),
+    }),
+    missionIds: () => config.missions.map((m) => m.id),
+    missionName: (id) => config.missions.find((m) => m.id === id)?.name ?? id,
+    emit,
+    mask: redactCommand,
+  });
+  widgets = widgetStore;
+
+  // 맞춤 조각 ② 때맞춰 하는 일: 계기 하나에 정해진 행동 하나(라노에게 정해진 말·휴대폰 알림·할 일 만들기)
+  const missionNameOf = (id: string) => config.missions.find((m) => m.id === id)?.name ?? id;
+  const autos = new AutomationEngine({
+    rootDir: config.rootDir,
+    runsDir: config.runsDir,
+    missionIds: () => config.missions.map((m) => m.id),
+    missionName: missionNameOf,
+    emit,
+    actions: {
+      // 사용자 말이 아닌 앱 알림으로 간다(대화에 내 말로 남지 않는다)
+      tellRano: (text) => void session?.notify(text, 'direct').catch(() => undefined),
+      phone: async (text) => (mobile ? mobile.notifyText(text) : false),
+      todo: (missionId, title) => void todos.add(missionId, title, 'rano'),
+    },
+  });
+  autosForQuit = autos;
+  {
+    // 계기 읽기: 처음 본 목록은 기준으로만 삼고(앱을 켤 때 밀린 카드·정리한 업무로 울리지 않게), 그 뒤 새로 생긴 것만 알린다
+    let seenPending: Set<string> | null = new Set(approvals.list().filter((a) => a.status === 'pending').map((a) => a.id));
+    let seenArchived: Set<string> | null = new Set(works.list().filter((w) => w.archived).map((w) => w.id));
+    autoTap = (e) => {
+      if (e.kind === 'report') {
+        autos.onEvent({ kind: 'report', missionId: e.missionId, missionName: e.missionName, ok: e.ok, firstLine: e.firstLine });
+      } else if (e.kind === 'approvals') {
+        const now = e.items.filter((a) => a.status === 'pending');
+        for (const a of now) {
+          if (seenPending && !seenPending.has(a.id)) autos.onEvent({ kind: 'approval', missionId: a.missionId, missionName: missionNameOf(a.missionId), title: a.title });
+        }
+        seenPending = new Set(now.map((a) => a.id));
+      } else if (e.kind === 'works') {
+        const done = e.items.filter((w) => w.archived);
+        if (seenArchived) {
+          for (const w of done) {
+            if (!seenArchived.has(w.id)) autos.onEvent({ kind: 'workDone', title: w.name, ...(w.missionId ? { missionId: w.missionId, missionName: missionNameOf(w.missionId) } : {}) });
+          }
+        }
+        seenArchived = new Set(done.map((w) => w.id));
+      }
+    };
+  }
+
   session = new RanoSession({
     config,
     memory,
@@ -283,9 +371,10 @@ async function boot() {
       ]
         .filter(Boolean)
         .join('\n\n'),
-    orgMcp: createOrgMcpServer(org, emit, config),
+    orgMcp: createOrgMcpServer(org, emit, config, [...widgetTools(widgetStore), ...automationTools(autos), ...ruleTools(rules)]),
   });
   const rano = session;
+  autos.start(); // 매일 정해진 시각의 일: 30초마다 때가 됐는지 본다(맥이 깨어나면 그날 것을 한 번)
   dispatcherForQuit = dispatcher;
 
   ipcMain.handle(IPC.loadHistory, async () => (await store.load()).messages);
@@ -634,6 +723,28 @@ async function boot() {
   ipcMain.handle('skills:auto', () => autoSkills());
   ipcMain.handle('skills:set-auto', (_e, on: unknown) => setAutoSkills(on === true));
   ipcMain.handle('tools:install', (_e, kind: unknown) => installTools(() => undefined, kind === 'browser' ? 'browser' : 'docs'));
+  // 맞춤 조각 ① 화면 조각: 넣기·끄기·지우기는 사용자가 화면에서 누를 때만
+  ipcMain.handle('widgets:list', () => widgetStore.list());
+  ipcMain.handle('widgets:install', (_e, t: unknown) => widgetStore.install(String(t ?? '')));
+  ipcMain.handle('widgets:set-on', (_e, id: unknown, on: unknown) => widgetStore.setOn(String(id ?? ''), on === true));
+  ipcMain.handle('widgets:remove', (_e, id: unknown) => widgetStore.remove(String(id ?? '')));
+  ipcMain.handle('widgets:press', async (_e, id: unknown) => {
+    const say = widgetStore.say(String(id ?? ''));
+    if (!say) return { ok: false, message: '이 칸에는 보낼 말이 없어요' };
+    await rano.send(say, []);
+    return { ok: true, message: '라노에게 보냈어요' };
+  });
+  // 맞춤 조각 ③ 승인 규칙: 지우기·다시 켜기(=푸는 쪽)는 사용자가 조직 탭에서 누를 때만. 라노의 구성안은 조이는 쪽만
+  ipcMain.handle('rules:list', () => rules.list());
+  ipcMain.handle('rules:add', (_e, id: unknown, kind: unknown, rule: unknown) => rules.add(String(id ?? ''), kind === 'deny' ? 'deny' : 'ask', rule));
+  ipcMain.handle('rules:remove', (_e, id: unknown, kind: unknown, name: unknown) => rules.remove(String(id ?? ''), kind === 'deny' ? 'deny' : 'ask', String(name ?? '')));
+  ipcMain.handle('rules:shape', (_e, id: unknown, key: unknown, on: unknown) => rules.setShape(String(id ?? ''), String(key ?? ''), on === true));
+  ipcMain.handle('rules:install', (_e, t: unknown) => rules.install(String(t ?? '')));
+  // 맞춤 조각 ② 때맞춰 하는 일
+  ipcMain.handle('automations:list', () => autos.list());
+  ipcMain.handle('automations:install', (_e, t: unknown) => autos.install(String(t ?? '')));
+  ipcMain.handle('automations:set-on', (_e, id: unknown, on: unknown) => autos.setOn(String(id ?? ''), on === true));
+  ipcMain.handle('automations:remove', (_e, id: unknown) => autos.remove(String(id ?? '')));
   ipcMain.handle(IPC.usageSummary, async () => {
     // 화면을 열 때 사용 한도 % 를 새로 받는다(2분에 한 번까지, 메시지는 보내지 않음)
     await refreshPlanLimits(() => idleEngineSession(config));
@@ -828,6 +939,7 @@ async function boot() {
 app.whenReady().then(boot);
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
+  autosForQuit?.stop();
   dispatcherForQuit?.shutdown();
   for (const l of leadersForQuit) l.close?.();
 });

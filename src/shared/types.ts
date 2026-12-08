@@ -230,6 +230,7 @@ export interface MissionConfig {
   directWriteDirs: string[]; // 3단계: 승인 없이 바로 쓸 수 있는 폴더(절대 경로). 비어 있으면 모든 쓰기가 승인함 (2026-11-04 사용자 결정: 비움)
   trustRepo?: boolean; // 믿는 미션: 작업 리포 안 고치기·시험·아는 명령·폴더 안 스크립트 파일 실행은 승인 없이(모르는 프로그램·명령 글 속 코드·설치는 승인함, 스크립트 파일 안 동작은 앱이 못 봄). 커밋·push·삭제·DB·배포·리포 밖·인터넷 전송은 그대로 승인함 (stagePolicy approval 일 때만)
   dbRead?: { tool: string; apps: string[]; appField?: string; commandField?: string }; // 믿는 미션에서 운영 DB 읽기 조회를 바로 하는 외부 연결 도구·앱 (2026-11-12 사용자 결정). 정해진 꼴의 psql 읽기만
+  approvalRules?: MissionApprovalRules; // 맞춤 조각 ③: 더 조이는 규칙과, 다시 묻게 끈 꼴 (2026-12-08 사용자 결정). 차단 목록·기존 판단을 풀 수 없다
   // rano.json 에 archived: true 인 미션은 loadConfig 가 config.missions 에서 뺀다(현황판·리더 없음). 조직 화면은 원본에서 읽는다.
 }
 
@@ -341,6 +342,122 @@ export interface LiveStep {
   tone: 'said' | 'doing' | 'done';
 }
 
+// ---------- 맞춤 조각 ① 화면 조각 (0.9.24) ----------
+// 사용자가 라노에게 말해 만드는 작은 보기 칸. 코드가 아닌 설정 글이고, 앱이 정한 자료·부품만 쓴다(읽기만).
+/** 화면 조각이 읽을 수 있는 자료 */
+export type WidgetSource = 'works' | 'todos' | 'approvals' | 'outputs' | 'missions' | 'usage';
+/** 화면 조각 하나의 설정 (데이터 폴더 widgets/<id>.json) */
+export interface WidgetSpec {
+  id: string; // 영문 소문자·숫자·- (앱이 만든다)
+  title: string; // 칸 제목 (40자)
+  part: 'count' | 'list' | 'text'; // 숫자 하나 / 목록 / 고정 글
+  source?: WidgetSource; // count·list 일 때 읽는 자료
+  missionId?: string; // 한 미션 것만 볼 때
+  status?: string[]; // 자료마다 정해진 상태 이름만 (앱이 검사)
+  days?: number; // 최근 며칠 것만 (1~90)
+  limit?: number; // 목록 줄 수 (1~10, 기본 5)
+  text?: string; // part 가 text 일 때 본문 (400자)
+  button?: { label: string; say: string }; // 누르면 라노에게 보내는 정해진 말 (label 20자, say 200자)
+  on: boolean; // 화면에 보일지
+  createdAt: string;
+}
+/** 화면에 그릴 조각 하나 (앱이 자료를 읽어 채운 모습) */
+export interface WidgetView {
+  id: string;
+  title: string;
+  part: 'count' | 'list' | 'text';
+  on: boolean;
+  reads: string; // 무엇을 읽는지 쉬운 말 한 줄 (예: "미션 ‘이름’의 확인할 보고, 최근 7일")
+  count?: number;
+  rows?: { text: string; sub?: string }[];
+  more?: number; // 목록에 다 못 보인 줄 수
+  text?: string;
+  button?: { label: string; say: string };
+  note?: string; // 자료를 못 읽었을 때 쉬운 안내
+}
+/** 라노가 만든 화면 조각 구성안 (대화 카드). 넣기 전에는 아무것도 저장하지 않는다 */
+export interface WidgetProposal {
+  token: string;
+  spec: WidgetSpec;
+  view: WidgetView; // 지금 자료로 채운 미리 보기
+  why: string; // 라노가 적은 이유 한 줄
+}
+
+// ---------- 맞춤 조각 ② 때맞춰 하는 일 (0.9.24) ----------
+// 계기 하나에 정해진 행동 하나. 코드가 아닌 설정 글이고, 행동은 앱이 정한 세 가지뿐이다.
+/** 계기: 리더 보고 도착 / 승인 카드 올라옴 / 업무 끝남(사용자가 정리) / 매일 정해진 시각 */
+export type AutoTrigger = 'report' | 'approval' | 'workDone' | 'daily';
+/** 행동: 라노에게 정해진 말(앱 알림으로 감, 하루 20번까지) / 휴대폰 알림 / 할 일 만들기 */
+export type AutoAction = 'tellRano' | 'phone' | 'todo';
+/** 때맞춰 하는 일 하나의 설정 (데이터 폴더 automations/<id>.json) */
+export interface AutomationSpec {
+  id: string; // 영문 소문자·숫자·- (앱이 만든다)
+  title: string; // 이름 (40자)
+  trigger: AutoTrigger;
+  missionId?: string; // 한 미션의 일에만 (daily 에는 못 씀)
+  time?: string; // daily 일 때 'HH:MM' (이 맥의 시각)
+  action: AutoAction;
+  text: string; // 라노에게 보낼 말 / 알림 글 / 할 일 제목 (200자)
+  on: boolean;
+  createdAt: string;
+}
+/** 화면에 보일 때맞춰 하는 일 하나 */
+export interface AutomationView {
+  id: string;
+  title: string;
+  on: boolean;
+  when: string; // 계기를 쉬운 말로 (예: "미션 '이름'의 리더 보고가 도착하면", "매일 09:00 에")
+  does: string; // 행동을 쉬운 말로 (예: "라노에게 “…”라고 말해요 (하루 20번까지)")
+  todayCount: number; // 오늘 실행한 횟수
+  lastRunAt?: string;
+  lastNote?: string; // 마지막 결과 한 줄 (예: "오늘 한도 20번을 다 써서 건너뛰었어요")
+}
+/** 라노가 만든 구성안 (대화 카드). 넣기 전에는 아무것도 저장하지 않는다 */
+export interface AutomationProposal {
+  token: string;
+  spec: AutomationSpec;
+  view: AutomationView;
+  why: string;
+}
+
+// ---------- 맞춤 조각 ③ 승인 규칙 (0.9.24) ----------
+// 미션마다 더 조이는 규칙(꼭 묻기·막기)과, 믿는 미션이 묻지 않는 꼴을 다시 묻게 끄는 스위치. 새로 푸는 규칙은 없다.
+/** 맞춤 규칙이 보는 대상: 명령 실행 / 파일 쓰기·고치기 / 파일 읽기·찾기 / 외부 연결 도구 */
+export type UserRuleTool = 'bash' | 'write' | 'read' | 'connector';
+export interface UserRule {
+  name: string; // 규칙 이름 (40자, 카드에 "맞춤 규칙: 이름"으로 보임)
+  tool: UserRuleTool;
+  pattern: string; // bash: 명령 글에 든 낱말(* 는 아무 글자) / write·read: 경로 꼴(* ** 사용) / connector: 도구 이름 꼴 (120자)
+}
+/** rano.json 미션의 approvalRules */
+export interface MissionApprovalRules {
+  ask: UserRule[]; // 꼭 묻기: 묻지 않고 지나갈 일도 승인 카드로
+  deny: UserRule[]; // 막기
+  off: string[]; // 다시 묻게 끈 "묻지 않는 꼴" 열쇠 (믿는 미션에서만 뜻이 있음)
+}
+/** 화면에 보일 미션 하나의 승인 규칙 */
+export interface MissionRulesView {
+  missionId: string;
+  missionName: string;
+  trusted: boolean; // 믿는 미션인지 (스위치는 믿는 미션에만 보인다)
+  ask: UserRule[];
+  deny: UserRule[];
+  shapes: { key: string; label: string; hint: string; on: boolean }[]; // 묻지 않는 꼴 (on=지금처럼 묻지 않음, off=다시 물음)
+  pending?: string; // 도는 과제가 있어 끝난 뒤 반영될 때의 안내
+}
+/** 라노가 만든 승인 규칙 구성안 (대화 카드). 조이는 쪽만 제안할 수 있다 */
+export interface RuleProposal {
+  token: string;
+  missionId: string;
+  missionName: string;
+  kind: 'ask' | 'deny' | 'shapeOff';
+  rule?: UserRule; // ask·deny
+  shapeKey?: string; // shapeOff
+  shapeLabel?: string;
+  summary: string; // 쉬운 말 한 줄 (예: "명령에 ‘npm publish’ 가 들면 꼭 물어요")
+  why: string;
+}
+
 // 화면으로 보내는 이벤트
 export type RanoUiEvent =
   // 라노가 생각 중인지. turn = 차례 번호, label = 앞 차례 표시(예: '보고 정리 중'), users = 이 차례가 답하는 내 말 id, mobile = 휴대폰 말이 든 차례
@@ -367,7 +484,14 @@ export type RanoUiEvent =
   // ---- 조직: 라노의 미션 구성안 ----
   | { kind: 'orgProposal'; proposal: MissionProposal; at: string } // 라노가 구성안을 만들었다 → 대화에 카드로 보인다
   | { kind: 'orgOpenProposal'; proposal: MissionProposal }
-  | { kind: 'skillSuggest'; need: string; items: SkillSuggestion[]; at: string } // 라노의 스킬 추천 카드; // 사용자가 동의 → 조직 탭 미션 추가 화면을 채워서 연다
+  | { kind: 'skillSuggest'; need: string; items: SkillSuggestion[]; at: string } // 라노의 스킬 추천 카드
+  // ---- 맞춤 조각 ----
+  | { kind: 'widgets'; items: WidgetView[] } // 화면 조각 전체(꺼 둔 것 포함). 자료가 바뀔 때마다
+  | { kind: 'widgetProposal'; proposal: WidgetProposal; at: string } // 라노의 화면 조각 구성안 카드
+  | { kind: 'automations'; items: AutomationView[] }
+  | { kind: 'automationProposal'; proposal: AutomationProposal; at: string }
+  | { kind: 'rules'; items: MissionRulesView[] }
+  | { kind: 'ruleProposal'; proposal: RuleProposal; at: string };
 
 // ---------- IPC 채널 이름 (preload 는 샌드박스라 이 파일을 불러올 수 없으니 같은 문자열을 그대로 적는다) ----------
 export const IPC = {
@@ -530,6 +654,23 @@ export interface RanoApi {
   skillRegistry(): Promise<SkillSuggestion[]>;
   skillsAuto(): Promise<boolean>;
   setSkillsAuto(on: boolean): Promise<{ ok: boolean; message: string }>;
+  // 맞춤 조각 ① 화면 조각
+  widgetsList(): Promise<WidgetView[]>;
+  widgetInstall(token: string): Promise<{ ok: boolean; message: string }>; // 구성안 카드의 [넣기]
+  widgetSetOn(id: string, on: boolean): Promise<{ ok: boolean; message: string }>;
+  widgetRemove(id: string): Promise<{ ok: boolean; message: string }>;
+  widgetPress(id: string): Promise<{ ok: boolean; message: string }>; // 조각의 버튼: 저장된 정해진 말을 라노에게 보낸다
+  // 맞춤 조각 ② 때맞춰 하는 일
+  automationsList(): Promise<AutomationView[]>;
+  automationInstall(token: string): Promise<{ ok: boolean; message: string }>;
+  automationSetOn(id: string, on: boolean): Promise<{ ok: boolean; message: string }>;
+  automationRemove(id: string): Promise<{ ok: boolean; message: string }>;
+  // 맞춤 조각 ③ 승인 규칙
+  rulesList(): Promise<MissionRulesView[]>;
+  ruleAdd(missionId: string, kind: 'ask' | 'deny', rule: UserRule): Promise<{ ok: boolean; message: string }>;
+  ruleRemove(missionId: string, kind: 'ask' | 'deny', name: string): Promise<{ ok: boolean; message: string }>;
+  ruleShape(missionId: string, key: string, on: boolean): Promise<{ ok: boolean; message: string }>; // 묻지 않는 꼴 켜고 끄기
+  ruleInstall(token: string): Promise<{ ok: boolean; message: string }>; // 구성안 카드의 [넣기]
   toolsInstall(kind?: 'docs' | 'browser'): Promise<{ ok: boolean; message: string }>;
   usageSummary(): Promise<UsageSummary>;
   search(query: string): Promise<SearchHit[]>;

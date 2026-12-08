@@ -1,7 +1,7 @@
 // 라노가 쓰는 조직 도구(MCP): org_overview, propose_mission, open_mission_proposal
 // 라노는 미션을 직접 만들지 않는다. 구성안만 만들고, 사용자가 동의하면 조직 탭 미션 추가 화면을 그 내용으로 채워서 연다.
 // 쓰기 권한과 비밀 파일 차단은 사용자가 그 화면에서 직접 정한다.
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -19,7 +19,8 @@ const ROLE_NAME = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const KEEP = 20; // 기억해 둘 구성안 수
 const ZONES: Zone[] = ['work', 'personal'];
 
-export function createOrgMcpServer(org: OrgAdminApi, emit: Emit, config: RanoConfig) {
+// extra: 다른 기능이 같은 서버에 얹는 도구(맞춤 칸 propose_widget·widgets_show)
+export function createOrgMcpServer(org: OrgAdminApi, emit: Emit, config: RanoConfig, extra: SdkMcpToolDefinition<any>[] = []) {
   const ZT = zoneText(config);
   const ZONE_LABEL: Record<Zone, string> = { work: ZT.work.label, personal: ZT.personal.label };
   const proposals = new Map<string, MissionProposal>();
@@ -202,5 +203,5 @@ export function createOrgMcpServer(org: OrgAdminApi, emit: Emit, config: RanoCon
     { annotations: { readOnlyHint: true } },
   );
 
-  return createSdkMcpServer({ name: ORG_MCP_NAME, version: '0.1.0', tools: [overview, propose, open, recommend] });
+  return createSdkMcpServer({ name: ORG_MCP_NAME, version: '0.1.0', tools: [overview, propose, open, recommend, ...extra] });
 }

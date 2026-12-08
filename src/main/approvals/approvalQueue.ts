@@ -26,6 +26,11 @@ export function fileKey(filePath: string): string {
  * rememberKey 없이 filePath 로 파일 열쇠를 만드는 대체 규칙은 파일 고치기 도구(Write·Edit·NotebookEdit) 요청에만 쓴다
  * (지금 문지기는 이 도구들 요청에 rememberKey 를 늘 붙이므로, 도구 표시가 없는 요청은 기억하지 않는 쪽이 안전하다)
  */
+/**
+ * "다시 묻지 않기"를 보이지도 만들지도 않을 요청에 붙이는 범위 이름(맞춤 규칙으로 꼭 묻는 카드). 'bash:' 로 시작하는 범위는
+ * grantKeyFor 가 기억하지 않고 화면(renderer/approvals.ts)도 체크 칸을 띄우지 않는다
+ */
+export const NO_REMEMBER_KEY = 'bash:user-rule';
 export const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 export function grantKeyFor(item: Pick<ApprovalRequest, 'tool' | 'rememberKey' | 'filePath' | 'kind'>): string | undefined {
   if (item.tool === 'Bash' || item.rememberKey?.startsWith('bash:')) return undefined;

@@ -4,6 +4,7 @@ import { el, mustGet, zoneInfo } from './dom.js';
 import { openMissionDocs } from './missionDocs.js';
 import { skillsSection } from './orgSkills.js';
 import { connectorsSection } from './orgConnectors.js';
+import { piecesSection, updatePieces } from './widgets.js';
 import { Notice, SOURCE_LABEL, abilityText, button, tildify } from './orgCommon.js';
 import { RoleEditor } from './orgRoles.js';
 import { MissionWizard, restartBox } from './orgWizard.js';
@@ -92,8 +93,13 @@ export class OrgView {
     this.render();
   }
 
-  private section: 'missions' | 'roles' | 'skills' | 'connectors' = 'missions'; // 지금 보는 구역
+  private section: 'missions' | 'roles' | 'skills' | 'connectors' | 'pieces' = 'missions'; // 지금 보는 구역
   private roleFilter = ''; // 인재풀: 이 미션이 쓰는 역할만(빈 값 = 전체)
+
+  /** 맞춤 칸 목록이 바뀌면 "맞춤" 구역을 보고 있을 때만 그 목록을 다시 그린다 */
+  setWidgets(items: WidgetView[]): void {
+    if (this.section === 'pieces') updatePieces(items);
+  }
 
   private setMode(mode: Mode): void {
     this.mode = mode;
@@ -110,7 +116,7 @@ export class OrgView {
 
     const head = el('div', 'pane-head');
     head.appendChild(el('h2', 'pane-title', '조직'));
-    head.appendChild(el('p', 'pane-sub', '미션, 팀원 역할(인재풀), 스킬, 외부 연결을 관리해요. 바꾼 내용은 앱을 다시 시작하면 반영돼요.'));
+    head.appendChild(el('p', 'pane-sub', '미션, 팀원 역할(인재풀), 스킬, 외부 연결, 맞춤 칸을 관리해요. 바꾼 내용은 앱을 다시 시작하면 반영돼요.'));
     frag.appendChild(head);
 
     if (this.missions.some((m) => !m.active && !m.archived)) frag.appendChild(restartBox(this.notice));
@@ -123,6 +129,7 @@ export class OrgView {
       ['roles', `인재풀 ${this.roles.length}`],
       ['skills', '스킬'],
       ['connectors', '외부 연결'],
+      ['pieces', '맞춤'],
     ];
     for (const [id, label] of sections) {
       const b = button(label, `org-nav-btn${this.section === id ? ' on' : ''}`);
@@ -165,6 +172,7 @@ export class OrgView {
 
     // ---- 외부 연결 · 스킬 ----
     if (this.section === 'connectors') frag.appendChild(connectorsSection(this.notice, () => this.missions, () => void this.load()));
+    if (this.section === 'pieces') frag.appendChild(piecesSection(this.notice));
     if (this.section === 'skills') frag.appendChild(skillsSection(this.notice, () => this.roles.map((r) => r.name), () => void this.load()));
 
     // ---- 인재풀 ----

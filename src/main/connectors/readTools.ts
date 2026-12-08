@@ -17,14 +17,15 @@ const STATUS_NOUNS = new Set(['deploy', 'run', 'sync', 'import', 'migrate', 'rol
  * 외부 연결(MCP) 도구가 읽기만 하는지. 이름의 단어로 판단한다.
  * - 쓰기·민감 단어가 하나라도 있으면 읽기가 아니다.
  * - 앞쪽 서비스 이름(예: confluence_, jira_)을 두 단어까지 건너뛴 다음 첫 동사가 읽기 동사여야 한다.
+ * - off: 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). 'connector-status'·'connector-list' 가 들어 있으면 그 꼴을 읽기로 보지 않는다(묻는 쪽으로만 바뀐다)
  */
-export function isConnectorReadTool(tool: string): boolean {
+export function isConnectorReadTool(tool: string, off?: ReadonlySet<string>): boolean {
   const words = tool.toLowerCase().split(/[_\-]+/).filter(Boolean);
   // 상태 보기(get_app_deploy_status · get_build_status 등): 조회 동사로 시작하고 status 로 끝나면, 가운데의 deploy·build·run 같은 말은 대상 이름이다 (0.9.14)
-  if (words.length >= 3 && STATUS_VERBS.has(words[0]) && words[words.length - 1] === 'status' && !words.some((w) => SENSITIVE_WORDS.has(w)) && words.slice(1, -1).every((w) => !WRITE_WORDS.has(w) || STATUS_NOUNS.has(w)))
+  if (!off?.has('connector-status') && words.length >= 3 && STATUS_VERBS.has(words[0]) && words[words.length - 1] === 'status' && !words.some((w) => SENSITIVE_WORDS.has(w)) && words.slice(1, -1).every((w) => !WRITE_WORDS.has(w) || STATUS_NOUNS.has(w)))
     return true;
   // 파일 저장소의 파일 "목록"만 보기(list_…_objects): 이름·크기만 나오고 내용은 읽지 않는다 (0.9.22)
-  if (words[0] === 'list' && !words.some((w) => WRITE_WORDS.has(w)) && words.every((w) => !SENSITIVE_WORDS.has(w) || w === 'object')) return true;
+  if (!off?.has('connector-list') && words[0] === 'list' && !words.some((w) => WRITE_WORDS.has(w)) && words.every((w) => !SENSITIVE_WORDS.has(w) || w === 'object')) return true;
   if (words.some((w) => WRITE_WORDS.has(w) || SENSITIVE_WORDS.has(w))) return false;
   for (let i = 0; i < Math.min(words.length, 3); i++) {
     if (READ_WORDS.has(words[i])) return true;
@@ -33,9 +34,9 @@ export function isConnectorReadTool(tool: string): boolean {
 }
 
 /** 이름은 읽기 동사로 시작하는데 민감한 것(환경 변수·비밀·주소 등)을 읽어서 묻는 도구인지. 쓰기 단어가 있으면 아니다 */
-export function isConnectorSensitiveRead(tool: string): boolean {
+export function isConnectorSensitiveRead(tool: string, off?: ReadonlySet<string>): boolean {
   const words = tool.toLowerCase().split(/[_\-]+/).filter(Boolean);
-  if (isConnectorReadTool(tool)) return false;
+  if (isConnectorReadTool(tool, off)) return false;
   if (words.some((w) => WRITE_WORDS.has(w)) || !words.some((w) => SENSITIVE_WORDS.has(w))) return false;
   return words.slice(0, 3).some((w) => READ_WORDS.has(w));
 }

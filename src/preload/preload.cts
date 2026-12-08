@@ -392,6 +392,53 @@ const api: RanoApi = {
   skillRegistry(): Promise<any> {
     return ipcRenderer.invoke('skills:registry');
   },
+  widgetsList(): Promise<any> {
+    return ipcRenderer.invoke('widgets:list');
+  },
+  widgetInstall(token: string): Promise<any> {
+    return ipcRenderer.invoke('widgets:install', String(token ?? ''));
+  },
+  widgetSetOn(id: string, on: boolean): Promise<any> {
+    return ipcRenderer.invoke('widgets:set-on', String(id ?? ''), on === true);
+  },
+  widgetRemove(id: string): Promise<any> {
+    return ipcRenderer.invoke('widgets:remove', String(id ?? ''));
+  },
+  widgetPress(id: string): Promise<any> {
+    return ipcRenderer.invoke('widgets:press', String(id ?? ''));
+  },
+  automationsList(): Promise<any> {
+    return ipcRenderer.invoke('automations:list');
+  },
+  automationInstall(token: string): Promise<any> {
+    return ipcRenderer.invoke('automations:install', String(token ?? ''));
+  },
+  automationSetOn(id: string, on: boolean): Promise<any> {
+    return ipcRenderer.invoke('automations:set-on', String(id ?? ''), on === true);
+  },
+  automationRemove(id: string): Promise<any> {
+    return ipcRenderer.invoke('automations:remove', String(id ?? ''));
+  },
+  rulesList(): Promise<any> {
+    return ipcRenderer.invoke('rules:list');
+  },
+  ruleAdd(missionId: string, kind: 'ask' | 'deny', rule: any): Promise<any> {
+    const r = rule && typeof rule === 'object' ? rule : {};
+    return ipcRenderer.invoke('rules:add', String(missionId ?? ''), kind === 'deny' ? 'deny' : 'ask', {
+      name: String(r.name ?? '').slice(0, 80),
+      tool: String(r.tool ?? ''),
+      pattern: String(r.pattern ?? '').slice(0, 240),
+    });
+  },
+  ruleRemove(missionId: string, kind: 'ask' | 'deny', name: string): Promise<any> {
+    return ipcRenderer.invoke('rules:remove', String(missionId ?? ''), kind === 'deny' ? 'deny' : 'ask', String(name ?? ''));
+  },
+  ruleShape(missionId: string, key: string, on: boolean): Promise<any> {
+    return ipcRenderer.invoke('rules:shape', String(missionId ?? ''), String(key ?? ''), on === true);
+  },
+  ruleInstall(token: string): Promise<any> {
+    return ipcRenderer.invoke('rules:install', String(token ?? ''));
+  },
   usageSummary(): Promise<UsageSummary> {
     return ipcRenderer.invoke('usage:summary');
   },

@@ -32,11 +32,12 @@ import {
 import { isBlockedPath } from '../engine/permissions.js';
 import { classifyBash, type BashDecision, type BashKind, type BashRisk, type BashRun } from './bashRules.js';
 import { CODE_MAP_FILE } from './leaderPrompt.js';
-import { fileKey } from '../approvals/approvalQueue.js';
+import { fileKey, NO_REMEMBER_KEY } from '../approvals/approvalQueue.js';
 import { isConnectorSensitiveRead, isConnectorReadTool } from '../connectors/readTools.js';
 import { appReadQuery, trustedDbRead } from './dbRead.js';
 import { connectorToolLabel, KOREAN_NUDGE, looksEnglish } from './koreanCheck.js';
 import { missionTmpDir } from './missionTmp.js';
+import { findUserRule, isGuardInternalTool, normalizeRules } from './userRules.js';
 
 export const SUBAGENT_TOOL = 'Agent'; // sdk.d.ts BUILTIN_TOOL_NAMES 기준 서브에이전트 호출 도구 이름
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob']);
@@ -620,6 +621,7 @@ export interface ApprovalAsk {
   readQueryFiles?: Record<string, boolean>; // 그 명령이 만들거나 돌린 서버 안 임시 스크립트(파일 → 읽기 전용 선언 있음). 승인되면 이 과제 동안 확인된 스크립트로 적어 둔다
   readQueryKey?: string; // 운영 앱 안 읽기 전용 조회 꼴(외부 연결): 승인되면 이 과제 동안 같은 앱의 같은 꼴은 다시 묻지 않는다 (0.9.22)
   gitWide?: string[]; // Bash 명령에 든 작업 폴더 전체를 바꾸는 git 명령(stash·pull·checkout 등). 다른 과제가 돌 때 경고 카드로 (H4-A)
+  userRule?: string; // 맞춤 규칙(꼭 묻기)에 걸린 요청: 그 규칙 이름. 이 표시가 있으면 "이번 과제 동안 다시 묻지 않기"를 보지도 만들지도 않는다 (0.9.24)
 }
 
 export interface StageDecision {
@@ -941,12 +943,16 @@ export function connectorSends(input: Record<string, unknown>): boolean {
   return false;
 }
 
+/** 다시 묻게 끈 꼴이 없을 때 쓰는 빈 묶음 */
+const NO_OFF: ReadonlySet<string> = new Set<string>();
+
 export function decideConnectorTool(
   config: RanoConfig,
   mission: MissionConfig,
   toolName: string,
   input: Record<string, unknown>,
   mcpServer?: { name: string; source: string },
+  off: ReadonlySet<string> = NO_OFF, // 믿는 미션에서 다시 묻게 끈 꼴(connector-status·connector-list)
 ): StageDecision | null {
   const m = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(toolName);
   if (!m || m[1] === LEADER_MCP_NAME) return null;
@@ -958,9 +964,9 @@ export function decideConnectorTool(
   if (mcpServer && mcpServer.name !== server) return { type: 'deny', reason: '도구 서버 이름이 맞지 않음', message: MSG_UNKNOWN };
   // 읽기 이름의 도구라도 보내는 방식이 읽기가 아니면(method: POST 등, 보낼 본문이 있으면) 쓰기로 본다: 주소 확인 도구로 앱에 일을 시킬 수 있다 (0.9.21)
   const sends = connectorSends(input);
-  if (isConnectorReadTool(tool) && !sends) return { type: 'allow', reason: `${conn.label} 읽기: ${tool}` };
+  if (isConnectorReadTool(tool, off) && !sends) return { type: 'allow', reason: `${conn.label} 읽기: ${tool}` };
   // 이름은 읽기인데 환경 변수·비밀 같은 민감한 것을 읽는 도구: 쓰기가 아니라 "민감한 정보 읽기"로 묻는다
-  const sensitiveRead = !sends && isConnectorSensitiveRead(tool);
+  const sensitiveRead = !sends && isConnectorSensitiveRead(tool, off);
   const shown = connectorPreview(input);
   // 서버 안에서 뒤에서 계속 도는 명령(nohup·끝의 &)은 카드에서 따로 알린다: 사용자들이 쓰는 서버가 느려질 수 있다 (0.9.16)
   const background = Object.values(input).some((v) => typeof v === 'string' && BACKGROUND_RUN.test(v));
@@ -1043,9 +1049,10 @@ const CURL_NON_OUTPUT_WRITES = /\bcurl\b[^;&|\n]*\s(-[a-zA-Z]*[ODc]\b|--remote-n
 const PIPE_TO_CODE = /\|\s*(sudo\s+)?(env\s+)?(sh|bash|zsh|dash|ksh|fish|python\d*(\.\d+)?|node|deno|bun|perl|ruby|php|osascript|eval|source|xargs|tee)\b/;
 
 /** 믿는 미션에서 그 위험 표시를 넘어갈 수 있는지: 개발 서버 끄기(pkill -f 패턴), 이 맥 안 주소 읽기(curl GET) */
-function trustedRisk(r: { kind: string; program: string; targets: string[] }, command: string, okHosts?: ReadonlySet<string>): boolean {
-  if (r.kind === 'kill') return r.program === 'pkill' && r.targets.length > 0 && r.targets.every((t) => TRUST_DEV_SERVER.test(t)) && /\bpkill\s+-f\s/.test(command);
-  if (r.kind === 'network' && r.program === 'nc') return r.targets.length > 0 && r.targets.every((t) => TRUST_LOCAL_HOST.test(t)) && /\bnc\s+(-\S+\s+|\d+\s+)*-[vn]*z/.test(command) && !/[|<]/.test(command.replace(/\|\|/g, ''));
+function trustedRisk(r: { kind: string; program: string; targets: string[] }, command: string, okHosts?: ReadonlySet<string>, off: ReadonlySet<string> = NO_OFF): boolean {
+  // off: 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). 꺼 둔 꼴은 여기서 넘어가지 못해 평소처럼 승인함으로 간다
+  if (r.kind === 'kill') return !off.has('dev-server-stop') && r.program === 'pkill' && r.targets.length > 0 && r.targets.every((t) => TRUST_DEV_SERVER.test(t)) && /\bpkill\s+-f\s/.test(command);
+  if (r.kind === 'network' && r.program === 'nc') return !off.has('local-port-check') && r.targets.length > 0 && r.targets.every((t) => TRUST_LOCAL_HOST.test(t)) && /\bnc\s+(-\S+\s+|\d+\s+)*-[vn]*z/.test(command) && !/[|<]/.test(command.replace(/\|\|/g, ''));
   if (r.kind === 'network')
     return (
       r.program === 'curl' &&
@@ -1054,15 +1061,32 @@ function trustedRisk(r: { kind: string; program: string; targets: string[] }, co
       !PIPE_TO_CODE.test(command) &&
       // 이 맥 안 주소: 읽기만(파일로 남기지 않음). 이 과제에서 사용자가 승인한 사이트: 읽어서 파일로 받기(-o)까지(받는 곳은 쓰기 경로 판단을 그대로 거친다)
       // (0.9.22) 이 맥 안 주소도 받은 화면을 파일로 담기(-o)까지: 받는 곳은 쓰기 경로 판단(임시·시안 폴더 안)을 그대로 거친다
+      // 이 맥 안 주소 읽기(local-curl)·승인한 사이트 다시 읽기(site-reread)를 꺼 두었으면 그 주소가 든 명령은 넘어가지 못한다
+      !(off.has('local-curl') && r.targets.some((t) => TRUST_LOCAL_HOST.test(t))) &&
       (r.targets.every((t) => TRUST_LOCAL_HOST.test(t))
         ? !CURL_NON_OUTPUT_WRITES.test(command)
-        : !!okHosts && r.targets.every((t) => okHosts.has(t) || TRUST_LOCAL_HOST.test(t)) && !CURL_NON_OUTPUT_WRITES.test(command))
+        : !off.has('site-reread') && !!okHosts && r.targets.every((t) => okHosts.has(t) || TRUST_LOCAL_HOST.test(t)) && !CURL_NON_OUTPUT_WRITES.test(command))
     );
   return false;
 }
 
 /** 믿는 미션에서 넘어갈 수 있는 판단 근거: 커밋에 넣을 파일 고르기(git add 파일 이름. 커밋은 그대로 승인. -A·. 은 앞에서 막힘), 원격 최신 이력 받기(git fetch. 작업 파일은 안 바뀜), 개발 서버 끄기·이 맥 안 주소 확인 */
 const TRUST_OK_REASON = /^(git add \(파일 이름\)|git ls-remote \(원격 가지 이름 읽기\)|git fetch \(받아오기\)|git (merge|pull)( \S+)? \(받아오기\)|git apply --cached \(담기\)|pkill \(판단이 필요한 명령\)|curl \(판단이 필요한 명령\))$/;
+
+/** 넘어갈 수 있는 판단 근거마다, 그 꼴을 다시 묻게 끄는 열쇠 (맞춤 조각 ③) */
+const OK_REASON_SWITCH: readonly [RegExp, string][] = [
+  [/^git add \(파일 이름\)$/, 'git-add'],
+  [/^git ls-remote \(원격 가지 이름 읽기\)$/, 'git-ls-remote'],
+  [/^git fetch \(받아오기\)$/, 'git-fetch'],
+  [/^git (merge|pull)( \S+)? \(받아오기\)$/, 'git-ff'],
+  [/^git apply --cached \(담기\)$/, 'git-apply-cached'],
+];
+/** 믿는 미션에서 이 판단 근거를 넘어가도 되는지: TRUST_OK_REASON 에 맞고, 사용자가 그 꼴을 꺼 두지 않았을 때만 */
+function trustOkReason(r: string, off: ReadonlySet<string>): boolean {
+  if (!TRUST_OK_REASON.test(r)) return false;
+  if (!off.size) return true;
+  return !OK_REASON_SWITCH.some(([re, key]) => off.has(key) && re.test(r));
+}
 
 // ---- 믿는 미션의 "아는 명령"만 바로 (H1-A, 2026-11-15 사용자 결정) ----
 // 믿는 미션이라도 ① 앱이 모르는 프로그램 ② 명령 글에 코드를 넣어 돌리기(node -e, python -c, sh -c, osascript, 파이프로 셸에 넘기기)
@@ -1277,6 +1301,8 @@ function venvPython(abs: string, roots: string[]): boolean {
 
 /** 이번 명령이 앞에서 직접 만든 파일(cat > 파일 <<EOF). 같은 명령 안에서 그 스크립트를 돌리는 것은 "있는 파일"로 본다 */
 let createdNow: string[] = [];
+/** 이번 판단에서 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). trustedBashProblem 이 판단하는 동안만 채우고 끝나면 비운다. 비어 있으면 지금까지와 같다 */
+let offNow: ReadonlySet<string> = NO_OFF;
 
 /**
  * 믿는 미션에서 이 프로그램 실행을 바로 해도 되는지. 괜찮으면 null, 아니면 쉬운 말 이유.
@@ -1291,7 +1317,7 @@ export function trustedRunProblem(run: BashRun, roots: string[], allowed: string
   // 이름이 해석기·npm 류·아는 프로그램이면(.venv/bin/python, node_modules/.bin/tsx) 아래에서 이름으로 같은 검사(코드 옵션 등)를 한 번 더 한다
   if (run.word.includes('/')) {
     const progAbs = path.resolve(cwd, expandHome(run.word));
-    if (!insideRoots(progAbs, roots) && !venvPython(progAbs, roots)) return `작업 폴더 밖 프로그램 실행: ${displayPath(progAbs)}`;
+    if (!insideRoots(progAbs, roots) && !(!offNow.has('venv-python') && venvPython(progAbs, roots))) return `작업 폴더 밖 프로그램 실행: ${displayPath(progAbs)}`;
     if (run.viaXargs) return 'xargs 로 받은 인자로 스크립트 실행';
     if (!namedRunRule(name)) return outside();
   }
@@ -1500,7 +1526,7 @@ export function trustedRunProblem(run: BashRun, roots: string[], allowed: string
     return outside();
   }
   // 맥 파일 이름 찾기(mdfind -name 낱말): 파일 경로만 알려 준다. 내용·속성으로 찾는 질의는 묻는다 (0.9.21)
-  if (name === 'mdfind') {
+  if (name === 'mdfind' && !offNow.has('mdfind-name')) {
     const rest = args.filter((a, k) => !(a === '-name' || args[k - 1] === '-name' || a === '-count' || a === '-0'));
     return args.includes('-name') && rest.length === 0 ? null : 'mdfind 로 파일 내용·속성 찾기';
   }
@@ -1551,15 +1577,16 @@ export function trustedBashProblem(
   readRoots: string[] = [],
   appTools: string[] = [],
   allowFf = false,
+  off: ReadonlySet<string> = NO_OFF, // 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). 꺼 둔 꼴은 앱이 모르는 꼴처럼 묻는 쪽으로 간다
 ): string | null {
   // 원격 최신을 앞으로 감기로만 받기(git pull·merge --ff-only, 등록된 원격): 새 커밋·push 가 없고 내 변경과 겹치면 git 이 멈춘다 → 믿는 미션은 바로 (2026-11-25 사용자 결정).
   // 보관·되살리기(stash)나 다른 기록 바꾸기가 섞이면 그대로 승인함
   const ffOnly = allowFf && kind === 'commit' && !!b.syncOnly && b.reasons.every((r) => /^git (merge|pull)( \S+)? \(받아오기\)$|^git fetch \(받아오기\)$/.test(r));
   if (kind !== 'write' && kind !== 'command' && !ffOnly) return '커밋·삭제·DB·배포·작업 폴더 밖 쓰기'; // 그대로 승인함
   if (b.modeChange || (b.linkSources ?? []).length) return '권한 바꾸기·바로가기 만들기';
-  const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts));
+  const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts, off));
   if (r1) return r1.kind === 'network' ? '인터넷으로 보내기·받기' : r1.kind === 'kill' ? '프로그램 끄기' : r1.kind === 'delete' ? '지우기' : '권한 바꾸기';
-  const r2 = b.reasons.find((r) => TRUST_ASK_REASON.test(r) && !TRUST_OK_REASON.test(r));
+  const r2 = b.reasons.find((r) => TRUST_ASK_REASON.test(r) && !trustOkReason(r, off));
   if (r2) return r2;
   if (b.reasons.some((r) => /^(pkill|curl) \(판단이 필요한 명령\)$/.test(r)) && !(b.risks ?? []).length) return '프로그램 끄기·인터넷 대상을 알 수 없음';
   const r3 = b.reasons.find((r) => TRUST_INLINE_REASON.test(r));
@@ -1570,17 +1597,21 @@ export function trustedBashProblem(
   const roots = [...mission.targets.map((t) => path.resolve(t)), ...scratch];
   // 같은 명령에서 시안·임시 폴더에 만든 파일(cat > x.js <<EOF … 뒤 node x.js): 파일 쓰기 도구로 만든 뒤 돌리는 것과 같게 본다 (0.9.21)
   createdNow = b.writePaths.filter((p) => scratch.some((s) => insideBoth(path.dirname(p), s)));
+  offNow = off;
   try {
     for (const run of b.runs ?? []) {
       // 앱에 딸린 문서용 파이썬(데이터 폴더 tools/python)은 작업 폴더 밖에 있어도 아는 프로그램으로 본다 (2026-11-19 사용자 결정).
       // 이름(python3)으로 하는 나머지 검사는 그대로: 돌릴 스크립트는 작업 폴더·시안·임시 폴더 안이어야 하고, -c 로 넣은 코드는 묻는다
-      const viaApp = run.word.includes('/') && appTools.includes(path.resolve(run.cwd, expandHome(run.word)));
+      const viaApp = !off.has('app-python') && run.word.includes('/') && appTools.includes(path.resolve(run.cwd, expandHome(run.word)));
       const p = trustedRunProblem(viaApp ? { ...run, word: run.name } : run, roots, [...roots, ...readRoots]);
       if (p) return p;
     }
   } finally {
     createdNow = [];
+    offNow = NO_OFF;
   }
+  // 작업 폴더 안 파일 고치기를 다시 묻게 꺼 두었으면, 명령으로 작업 폴더 파일을 바꾸는 것도 묻는다(시안·임시 폴더 쓰기는 그대로)
+  if (off.has('repo-write') && b.writePaths.some((p) => !scratch.some((s) => insideBoth(p, s)))) return '작업 폴더 안 파일 고치기(다시 묻게 꺼 둠)';
   if (!b.writePaths.every((p) => trustedRepoPath(mission, p) || scratch.some((s) => insideBoth(p, s)))) return '작업 폴더 밖 쓰기';
   return null;
 }
@@ -1630,6 +1661,130 @@ export function readTailOnly(rest: string): boolean {
   return new RegExp(`^( 2>&1)?${PIPE}(\\s*(&&|;)\\s*${READ})*\\s*$`).test(rest);
 }
 
+/**
+ * 파일 쓰기 도구(Write·Edit·NotebookEdit)의 승인 카드. 작업 폴더 안이면 write, 밖이면 outsideWrite.
+ * 평소 판단과 맞춤 규칙(꼭 묻기)이 같은 카드를 쓰도록 따로 뺐다 (0.9.24)
+ */
+function writeAsk(mission: MissionConfig, toolName: string, input: Record<string, unknown>, abs: string, inTargets: boolean): StageDecision {
+  const preview =
+    toolName === 'Edit'
+      ? `바꾸기 전(앞부분):\n${redactPreview(String(input.old_string ?? ''), 15, 700)}\n\n바꾼 뒤(앞부분):\n${redactPreview(String(input.new_string ?? ''), 15, 700)}`
+      : toolName === 'Write'
+        ? `새 내용(앞부분):\n${redactPreview(String(input.content ?? ''))}`
+        : `노트북 셀 새 내용(앞부분):\n${redactPreview(String(input.new_source ?? ''))}`;
+  const exists = existsSync(abs);
+  const verb = toolName === 'Write' ? (exists ? '새 내용으로 다시 쓰려고' : '새로 만들려고') : '고치려고';
+  const realNote = realPathNote(mission, [abs]); // 바로가기라 실제로 바뀌는 곳이 다르면 알린다
+  if (inTargets) {
+    const rel = relToTarget(mission, abs);
+    return {
+      type: 'ask',
+      reason: `작업 대상 폴더 쓰기(${toolName}): ${abs}`,
+      ask: {
+        kind: 'write',
+        title: `${mission.name} 파일 ${toolName === 'Write' && !exists ? '만들기' : '고치기'}: ${path.basename(abs)}`,
+        what: `${mission.name} 작업 폴더의 ${rel} 문서를 ${verb} 해요`,
+        detail: `파일: ${displayPath(abs)}${realNote}\n도구: ${toolName}${input.replace_all ? ' (모두 바꾸기)' : ''}\n\n${preview}`,
+        filePath: abs,
+        change: fileChangeFor(toolName, input, abs),
+      },
+    };
+  }
+  return {
+    type: 'ask',
+    reason: `작업 폴더 밖 쓰기(${toolName}): ${abs}`,
+    ask: {
+      kind: 'outsideWrite',
+      title: `작업 폴더 밖 파일 쓰기: ${path.basename(abs)}`,
+      what: `${mission.name} 작업 폴더 밖에 있는 ${displayPath(abs)} 파일을 ${verb} 해요`,
+      detail: `파일: ${displayPath(abs)}${realNote}\n도구: ${toolName}\n\n${preview}`,
+      filePath: abs,
+      change: fileChangeFor(toolName, input, abs),
+    },
+  };
+}
+
+/** 명령(Bash)의 승인 카드. 평소 판단과 맞춤 규칙(꼭 묻기)이 같은 카드를 쓰도록 따로 뺐다 (0.9.24) */
+function bashAsk(mission: MissionConfig, command: string, cwd: string, kind: BashKind, b: BashDecision, trustNote: string, trustedSync: boolean): ApprovalAsk {
+  const files = b.writePaths.length ? `\n바뀔 수 있는 파일: ${b.writePaths.map(displayPath).join(', ')}${realPathNote(mission, b.writePaths)}` : '';
+  const modeNote = b.modeChange ? '\n주의: 파일 권한(실행 권한 등)을 바꾸는 명령이에요. 시안 폴더 안이라도 확인을 받아요' : '';
+  const linkNote = b.linkSources?.length ? `\n주의: 바로가기(링크)를 만드는 명령이에요. 가리키는 곳: ${[...new Set(b.linkSources)].map(displayPath).join(', ')}` : '';
+  return {
+    kind,
+    title: bashTitle(mission, kind, b),
+    what: BASH_WHAT[kind](mission),
+    detail: `명령: ${redactCommand(command)}\n실행 위치: ${displayPath(cwd)}${files}${modeNote}${linkNote}\n판단 근거: ${redactCommand(b.reasons.join('; '))}${trustNote}`,
+    filePath: b.writePaths.length === 1 ? b.writePaths[0] : undefined,
+    bash: true,
+    paths: b.writePaths,
+    fileOpsOnly: !!b.fileOpsOnly,
+    ...(b.syncOnly ? { syncOnly: true } : {}),
+    ...(trustedSync ? { trustedSync: true } : {}),
+    ...(b.gitWide?.length ? { gitWide: [...b.gitWide] } : {}),
+    ...(bashLogTarget(b) ? { logTarget: bashLogTarget(b) } : {}),
+    ...(curlHosts(b).length ? { netHosts: curlHosts(b) } : {}),
+  };
+}
+
+/**
+ * 맞춤 규칙(꼭 묻기)에 걸려, 원래는 묻지 않던 일을 승인 카드로 올릴 때의 카드 내용.
+ * 명령·파일 쓰기는 평소 카드와 같은 틀(bashAsk·writeAsk)을 쓴다. 다음 일을 풀어 주는 표시(이 과제 동안 사이트 다시 읽기 등)는 넣지 않는다
+ */
+export function userRuleAsk(config: RanoConfig, mission: MissionConfig, toolName: string, input: Record<string, unknown>, cwd: string): ApprovalAsk {
+  if (toolName === 'Bash') {
+    const command = typeof input.command === 'string' ? input.command : '';
+    const b = classifyBash(command, {
+      cwd,
+      targets: mission.targets.map((t) => path.resolve(t)),
+      readRoots: allowedRoots(mission),
+      isBlocked: (p) => !!blockedHit(config, p),
+      secretsUnder: (dir) => secretsUnderDir(config, dir),
+      allowChecks: true,
+      realPath: (p) => real(p),
+      isDir: isDirPath,
+      hasLinksUnder,
+    });
+    const kind: BashKind = (b.decision === 'ask' ? b.kind : undefined) ?? 'command';
+    const ask = bashAsk(mission, command, cwd, kind, b, '', false);
+    // 승인 뒤 다른 일을 풀어 주는 표시는 뺀다
+    delete ask.netHosts;
+    delete ask.syncOnly;
+    delete ask.trustedSync;
+    delete ask.gitWide;
+    return ask;
+  }
+  if (WRITE_TOOLS.has(toolName)) {
+    const raw = str(toolName === 'NotebookEdit' ? input.notebook_path : input.file_path) ?? '';
+    const abs = absPath(raw, cwd);
+    const inTargets = [...new Set([abs, real(abs)])].every((c) => inAny(c, mission.targets));
+    const d = writeAsk(mission, toolName, input, abs, inTargets);
+    if (d.ask) return d.ask;
+  }
+  if (READ_TOOLS.has(toolName)) {
+    const raw = str(toolName === 'Read' ? input.file_path : input.path);
+    const abs = raw ? absPath(raw, cwd) : cwd;
+    const find = toolName !== 'Read';
+    return {
+      kind: 'command',
+      title: `${find ? '파일 찾기' : '파일 읽기'}: ${shortLabel(path.basename(abs))}`,
+      what: find ? `${displayPath(abs)} 폴더에서 파일을 찾으려고 해요` : `${displayPath(abs)} 파일을 읽으려고 해요`,
+      detail: `${find ? '찾을 곳' : '파일'}: ${displayPath(abs)}\n도구: ${toolName}`,
+    };
+  }
+  const m = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(toolName);
+  if (m) {
+    const [, server, tool] = m;
+    const label = config.connectors?.[server]?.label ?? server;
+    return {
+      kind: 'external',
+      title: `${label}에서 읽기: ${connectorToolLabel(tool)}`,
+      what: `${label}에서 '${connectorToolLabel(tool)}' 도구를 쓰려고 해요`,
+      detail: `연결: ${label} (${server})\n작업: ${tool}\n\n보낼 내용(앞부분):\n${redactPreview(connectorPreview(input), 160, 8000)}`,
+    };
+  }
+  return { kind: 'command', title: `도구 쓰기: ${shortLabel(toolName)}`, what: `'${shortLabel(toolName)}' 도구를 쓰려고 해요` };
+}
+
 /** 3단계 판단. 승인함을 기다리는 일은 하지 않는다(type 'ask' 로 돌려줌). */
 export function decideApprovalStage(
   config: RanoConfig,
@@ -1637,9 +1792,11 @@ export function decideApprovalStage(
   toolName: string,
   input: Record<string, unknown>,
   cwd: string,
-  actor: { isSubagent: boolean; teamApproved: boolean; draftsDir?: string; planBlocked?: boolean; memberModels?: Record<string, MemberModel>; trustRepo?: boolean; netHosts?: ReadonlySet<string>; appLogs?: boolean; ownOutputs?: string[] },
+  actor: { isSubagent: boolean; teamApproved: boolean; draftsDir?: string; planBlocked?: boolean; memberModels?: Record<string, MemberModel>; trustRepo?: boolean; netHosts?: ReadonlySet<string>; appLogs?: boolean; ownOutputs?: string[]; off?: ReadonlySet<string> },
   mcpServer?: { name: string; source: string },
 ): StageDecision {
+  // 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). 믿는 미션 규칙이 켜진 때만 뜻이 있고, 꺼 둔 꼴은 묻는 쪽으로만 간다
+  const off = actor.off ?? NO_OFF;
   // 믿는 미션 규칙은 미션이 믿는 미션이고, 기획 결정 전·읽기만 하는 과제가 아닐 때만(부르는 쪽이 actor.trustRepo 로 알려 줌)
   const trust = !!(actor.trustRepo && mission.trustRepo && !actor.planBlocked);
   // 읽기만 하는 과제: 정해 둔 앱 기록 파일도 바로 읽기(S5-A). 비밀·대화 기록은 넣지 않는다
@@ -1684,7 +1841,7 @@ export function decideApprovalStage(
     if (toolName !== 'NotebookEdit' && candidates.every((c) => c === path.join(mission.home, 'memory', CODE_MAP_FILE)))
       return { type: 'allow', reason: `코드 지도 갱신: ${abs}` };
     // 미션 기억 폴더의 글 파일에 덧붙이기(결정 기록에 한 줄 더하기, 새 기억 파일 만들기): 믿는 미션은 묻지 않는다. 있던 내용을 고치거나 지우면 그대로 승인함 (0.9.22, 2026-12-01 사용자 결정)
-    if (trust && memoryAppend(mission, toolName, input, candidates)) return { type: 'allow', reason: `미션 기억에 덧붙이기(${toolName}): ${abs}` };
+    if (trust && !off.has('memory-append') && memoryAppend(mission, toolName, input, candidates)) return { type: 'allow', reason: `미션 기억에 덧붙이기(${toolName}): ${abs}` };
     if (insideSome(mission.readonlyRefs)) return { type: 'deny', reason: `참고 폴더 쓰기: ${abs}`, message: MSG_REFS };
     // 이 미션 임시 폴더(~/rano/runs/tmp/<미션>): 조회 스크립트·결과를 잠깐 두는 곳이라 파일 쓰기 도구도 묻지 않는다 (0.9.3 결정, 0.9.12 에 Write·Edit 까지)
     if (toolName !== 'NotebookEdit' && insideAll([missionTmpDir(config, mission.id)])) return { type: 'allow', reason: `미션 임시 폴더 안 쓰기(${toolName}): ${abs}` };
@@ -1692,43 +1849,8 @@ export function decideApprovalStage(
     if (mission.directWriteDirs.length && insideAll(mission.directWriteDirs)) {
       return { type: 'allow', reason: `바로 쓰기 폴더 안: ${abs}` };
     }
-    if (trust && trustedRepoPath(mission, abs)) return { type: 'allow', reason: `믿는 미션, 작업 리포 안 쓰기(${toolName}): ${abs}` };
-    const preview =
-      toolName === 'Edit'
-        ? `바꾸기 전(앞부분):\n${redactPreview(String(input.old_string ?? ''), 15, 700)}\n\n바꾼 뒤(앞부분):\n${redactPreview(String(input.new_string ?? ''), 15, 700)}`
-        : toolName === 'Write'
-          ? `새 내용(앞부분):\n${redactPreview(String(input.content ?? ''))}`
-          : `노트북 셀 새 내용(앞부분):\n${redactPreview(String(input.new_source ?? ''))}`;
-    const exists = existsSync(abs);
-    const verb = toolName === 'Write' ? (exists ? '새 내용으로 다시 쓰려고' : '새로 만들려고') : '고치려고';
-    const realNote = realPathNote(mission, [abs]); // 바로가기라 실제로 바뀌는 곳이 다르면 알린다
-    if (insideAll(mission.targets)) {
-      const rel = relToTarget(mission, abs);
-      return {
-        type: 'ask',
-        reason: `작업 대상 폴더 쓰기(${toolName}): ${abs}`,
-        ask: {
-          kind: 'write',
-          title: `${mission.name} 파일 ${toolName === 'Write' && !exists ? '만들기' : '고치기'}: ${path.basename(abs)}`,
-          what: `${mission.name} 작업 폴더의 ${rel} 문서를 ${verb} 해요`,
-          detail: `파일: ${displayPath(abs)}${realNote}\n도구: ${toolName}${input.replace_all ? ' (모두 바꾸기)' : ''}\n\n${preview}`,
-          filePath: abs,
-          change: fileChangeFor(toolName, input, abs),
-        },
-      };
-    }
-    return {
-      type: 'ask',
-      reason: `작업 폴더 밖 쓰기(${toolName}): ${abs}`,
-      ask: {
-        kind: 'outsideWrite',
-        title: `작업 폴더 밖 파일 쓰기: ${path.basename(abs)}`,
-        what: `${mission.name} 작업 폴더 밖에 있는 ${displayPath(abs)} 파일을 ${verb} 해요`,
-        detail: `파일: ${displayPath(abs)}${realNote}\n도구: ${toolName}\n\n${preview}`,
-        filePath: abs,
-        change: fileChangeFor(toolName, input, abs),
-      },
-    };
+    if (trust && !off.has('repo-write') && trustedRepoPath(mission, abs)) return { type: 'allow', reason: `믿는 미션, 작업 리포 안 쓰기(${toolName}): ${abs}` };
+    return writeAsk(mission, toolName, input, abs, insideAll(mission.targets));
   }
 
   // 명령 실행
@@ -1794,34 +1916,17 @@ export function decideApprovalStage(
         hasLinksUnder,
       });
       if (bt.decision === 'allow') return { type: 'allow', reason: `믿는 미션, 읽기·확인 명령: ${bt.reasons.join('; ')}` };
-      const why = bt.decision === 'ask' ? trustedBashProblem(mission, bt.kind ?? 'command', bt, scratch, judged, actor.netHosts, roots, appPrograms(config)) : null;
+      const why = bt.decision === 'ask' ? trustedBashProblem(mission, bt.kind ?? 'command', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), false, off) : null;
       if (bt.decision === 'ask' && why === null)
         return { type: 'allow', reason: `믿는 미션, 작업 폴더 안 명령(${bt.kind ?? 'command'}): ${bt.reasons.join('; ')}` };
       // 앞으로 감기로만 받기: 다른 과제가 같은 폴더에서 돌 때의 경고(H4-A)를 거친 뒤에 바로 허용한다(부르는 쪽 guard 가 trustedSync 를 본다)
-      if (why && bt.kind === 'commit' && trustedBashProblem(mission, 'commit', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), true) === null) trustedSync = true;
+      if (why && bt.kind === 'commit' && !off.has('git-ff') && trustedBashProblem(mission, 'commit', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), true, off) === null) trustedSync = true;
       if (why) trustNote = `\n믿는 미션이지만 묻는 이유: ${redactCommand(why)}`;
     }
-    const files = b.writePaths.length ? `\n바뀔 수 있는 파일: ${b.writePaths.map(displayPath).join(', ')}${realPathNote(mission, b.writePaths)}` : '';
-    const modeNote = b.modeChange ? '\n주의: 파일 권한(실행 권한 등)을 바꾸는 명령이에요. 시안 폴더 안이라도 확인을 받아요' : '';
-    const linkNote = b.linkSources?.length ? `\n주의: 바로가기(링크)를 만드는 명령이에요. 가리키는 곳: ${[...new Set(b.linkSources)].map(displayPath).join(', ')}` : '';
     return {
       type: 'ask',
       reason: `명령 승인 필요(${kind}): ${b.reasons.join('; ')}`,
-      ask: {
-        kind,
-        title: bashTitle(mission, kind, b),
-        what: BASH_WHAT[kind](mission),
-        detail: `명령: ${redactCommand(command)}\n실행 위치: ${displayPath(cwd)}${files}${modeNote}${linkNote}\n판단 근거: ${redactCommand(b.reasons.join('; '))}${trustNote}`,
-        filePath: b.writePaths.length === 1 ? b.writePaths[0] : undefined,
-        bash: true,
-        paths: b.writePaths,
-        fileOpsOnly: !!b.fileOpsOnly,
-        ...(b.syncOnly ? { syncOnly: true } : {}),
-        ...(trustedSync ? { trustedSync: true } : {}),
-        ...(b.gitWide?.length ? { gitWide: [...b.gitWide] } : {}),
-        ...(bashLogTarget(b) ? { logTarget: bashLogTarget(b) } : {}),
-        ...(curlHosts(b).length ? { netHosts: curlHosts(b) } : {}),
-      },
+      ask: bashAsk(mission, command, cwd, kind, b, trustNote, trustedSync),
     };
   }
 
@@ -1980,6 +2085,10 @@ export class LeaderGuard {
     const candidates = [...new Set([abs, real(abs)])];
     if (candidates.some((c) => inAny(c, mission.readonlyRefs))) return '참고(읽기 전용) 폴더예요';
     if (!candidates.every((c) => inAny(c, mission.targets))) return '작업 폴더 밖이에요';
+    // 맞춤 규칙(막기)에 걸린 파일은 묶음 승인으로도 쓰지 않는다 (0.9.24)
+    const hit = this.userRuleFor('Write', { file_path: abs }, abs);
+    if (hit === 'error') return '맞춤 규칙을 읽지 못해 막았어요';
+    if (hit?.kind === 'deny') return `맞춤 규칙 「${hit.rule.name}」으로 막았어요`;
     return null;
   }
 
@@ -2240,12 +2349,107 @@ export class LeaderGuard {
     this.activity('앱', `차단: ${whoLabel}가 ${where}를 열려다 막혔어요`);
   }
 
-  private decide(toolName: string, input: Record<string, unknown>, cwd: string, isSub: boolean, mcpServer?: { name: string; source: string }, useGrants = true): StageDecision {
+  /**
+   * 문지기 판단. 리더·팀원의 모든 도구 호출(훅, canUseTool, 실행 목록 미리 보기)이 이 한 곳을 지난다.
+   * 앱의 원래 판단(decideCore)을 낸 다음, 어느 길로 나온 결과든 맞춤 규칙 거름(tighten)을 꼭 한 번 거친다 (맞춤 조각 ③, 0.9.24).
+   */
+  private decide(toolName: string, input: Record<string, unknown>, cwd: string, isSub: boolean, mcpServer?: { name: string; source: string }, useGrants = true, ruleCwd?: string): StageDecision {
+    return this.tighten(this.decideCore(toolName, input, cwd, isSub, mcpServer, useGrants), toolName, input, ruleCwd && ruleCwd !== cwd ? [ruleCwd, cwd] : [cwd]);
+  }
+
+  /** 믿는 미션에서 사용자가 다시 묻게 끈 꼴. 미션 설정을 그때그때 읽는다(조직 탭에서 고치면 같은 객체의 값이 바뀐다). 믿는 미션이 아니면 늘 비어 있다 */
+  private offShapes(): ReadonlySet<string> {
+    const m = this.deps.mission;
+    if (!m.trustRepo || m.approvalRules === undefined || m.approvalRules === null) return NO_OFF;
+    const off = normalizeRules(m.approvalRules).off;
+    return off.length ? new Set(off) : NO_OFF;
+  }
+
+  /**
+   * 이 도구 호출에 걸리는 맞춤 규칙. 파일 도구는 적힌 경로와 바로가기를 푼 실제 경로를 모두 본다(막기가 먼저).
+   * 규칙을 읽다 문제가 생기면 'error'(부르는 쪽이 막는다). 규칙이 없으면 null
+   */
+  private userRuleFor(toolName: string, input: Record<string, unknown>, cwds: string | string[]): ReturnType<typeof findUserRule> | 'error' {
+    // 실행 위치가 둘이면(훅이 본 실제 위치와 canUseTool 의 기본 위치) 둘 다 보고, 막기 → 꼭 묻기 순으로 고른다
+    if (Array.isArray(cwds)) {
+      let found: ReturnType<typeof findUserRule> = null;
+      for (const c of cwds) {
+        const hit = this.userRuleFor(toolName, input, c);
+        if (hit === 'error') return 'error';
+        if (hit?.kind === 'deny') return hit;
+        if (hit && (!found || (found.via && !hit.via))) found = hit;
+      }
+      return found;
+    }
+    const cwd = cwds;
+    try {
+      const raw = this.deps.mission.approvalRules;
+      if (raw === undefined || raw === null) return null;
+      const rules = normalizeRules(raw);
+      if (!rules.ask.length && !rules.deny.length) return null;
+      const first = findUserRule(rules, { toolName, input, cwd });
+      if (first?.kind === 'deny') return first;
+      const key = toolName === 'NotebookEdit' ? 'notebook_path' : toolName === 'Grep' || toolName === 'Glob' ? 'path' : READ_TOOLS.has(toolName) || WRITE_TOOLS.has(toolName) ? 'file_path' : null;
+      const p = key ? input[key] : undefined;
+      if (key && typeof p === 'string' && p) {
+        const abs = absPath(p, cwd);
+        const actual = real(abs);
+        if (actual !== abs) {
+          const second = findUserRule(rules, { toolName, input: { ...input, [key]: actual }, cwd });
+          if (second && (second.kind === 'deny' || !first)) return second;
+        }
+      }
+      return first;
+    } catch {
+      return 'error';
+    }
+  }
+
+  /**
+   * 맞춤 규칙 거름: 조이기만 한다.
+   *  - 원래 판단이 막힘이면 그대로 막힘 (규칙을 보지도 않는다)
+   *  - 막기 규칙에 걸리면 막힘
+   *  - 꼭 묻기 규칙에 걸리면: 허용은 승인 카드로 바꾸고, 이미 묻는 것은 카드에 규칙 이름만 덧붙인다
+   * 여기서 허용을 새로 만드는 길은 없다. 규칙을 읽다 문제가 생기면 막는다.
+   * 팀원 부르기와 앱이 만든 도구(승인 요청 등)는 규칙을 보지 않는다(문지기가 일하는 데 필요).
+   */
+  private tighten(d: StageDecision, toolName: string, input: Record<string, unknown>, cwds: string[]): StageDecision {
+    const cwd = cwds[0];
+    if (d.type === 'deny') return d;
+    if (isGuardInternalTool(toolName)) return d;
+    const hit = this.userRuleFor(toolName, input, cwds);
+    if (hit === null) return d;
+    if (hit === 'error') return { type: 'deny', reason: '맞춤 규칙을 읽지 못해 막음', message: '맞춤 규칙을 읽지 못해 막았어요. 조직 탭의 맞춤 규칙을 확인해 달라고 보고에 적어 주세요.' };
+    const name = hit.rule.name;
+    if (hit.kind === 'deny') return { type: 'deny', reason: `맞춤 규칙으로 막음: ${name}`, message: `맞춤 규칙 「${name}」으로 막았어요` };
+    // via 'command': 경로 규칙의 알맹이가 명령 글에 들어 있어 묻는 것(막기 규칙이어도 묻기)
+    const note = hit.via === 'command' ? `맞춤 규칙: ${name} — 명령에 이 경로가 들어 있어요` : `맞춤 규칙: ${name}`;
+    // 이미 승인 카드로 가는 일: 판단은 그대로, 카드 자세히 끝에 규칙 이름만 덧붙인다. "다시 묻지 않기"는 쓰지 않게 표시한다
+    if (d.type === 'ask' && d.ask) {
+      return { ...d, reason: `${d.reason}; ${note}`, ask: { ...d.ask, detail: d.ask.detail ? `${d.ask.detail}\n${note}` : note, userRule: name } };
+    }
+    // 원래는 묻지 않던 일: 승인 카드로 바꾼다
+    try {
+      const ask = userRuleAsk(this.deps.config, this.deps.mission, toolName, input, cwd);
+      return {
+        type: 'ask',
+        reason: `${note} (원래 판단: ${d.reason})`,
+        ...(d.updatedInput ? { updatedInput: d.updatedInput } : {}),
+        ask: { ...ask, what: `${ask.what} (맞춤 규칙 「${name}」에 걸려서 물어요)`, detail: ask.detail ? `${ask.detail}\n${note}` : note, userRule: name },
+      };
+    } catch {
+      return { type: 'deny', reason: `맞춤 규칙 카드를 만들지 못해 막음: ${name}`, message: `맞춤 규칙 「${name}」에 걸렸는데 승인 카드를 만들지 못해 막았어요.` };
+    }
+  }
+
+  /** 앱의 원래 판단(맞춤 규칙 거름 앞). decide 말고 다른 곳에서 부르지 않는다 */
+  private decideCore(toolName: string, input: Record<string, unknown>, cwd: string, isSub: boolean, mcpServer?: { name: string; source: string }, useGrants = true): StageDecision {
     const { config, mission } = this.deps;
-    const ext = decideConnectorTool(config, mission, toolName, input, mcpServer);
+    const off = this.offShapes();
+    const ext = decideConnectorTool(config, mission, toolName, input, mcpServer, off);
     if (ext) {
-      // 믿는 미션: 정해진 꼴의 운영 DB 읽기 조회는 바로 (기획 결정 전에도 읽기는 됨)
-      if (ext.type === 'ask' && trustedDbRead(mission, toolName, input)) return { type: 'allow', reason: '믿는 미션, 운영 DB 읽기 조회' };
+      // 믿는 미션: 정해진 꼴의 운영 DB 읽기 조회는 바로 (기획 결정 전에도 읽기는 됨). 사용자가 이 꼴을 꺼 두었으면 평소처럼 묻는다
+      if (ext.type === 'ask' && !off.has('db-read') && trustedDbRead(mission, toolName, input)) return { type: 'allow', reason: '믿는 미션, 운영 DB 읽기 조회' };
       // 기획 결정 전의 외부 연결 호출은 막지 않고 승인함으로 보낸다: 안을 만들려면 운영 자료를 먼저 읽어야 할 때가 많고, 사용자가 카드에서 내용을 보고 정한다 (0.9.16)
       if (ext.type === 'ask' && mission.stagePolicy === 'readOnly') return { type: 'deny', reason: `읽기 전용 미션 외부 쓰기: ${toolName}`, message: '이 미션은 읽기만 해요. 외부 서비스에 쓰는 일은 보고에 적어 주세요.' };
       // 운영 앱 안 읽기 전용 조회 꼴: 사용자가 한 번 승인하면 이 과제 동안 같은 앱의 같은 꼴은 다시 묻지 않는다. 읽기만 하는 과제에서도 카드로 묻는다 (0.9.22, 2026-12-01 사용자 결정)
@@ -2301,6 +2505,7 @@ export class LeaderGuard {
         netHosts: this.task ? this.netGrants.get(this.task.id) : undefined,
         appLogs: this.isReadOnlyTask(), // 읽기만 과제: 정한 앱 기록 파일 바로 읽기 (S5-A)
         ownOutputs: this.ownOutputRoots(),
+        off,
       },
       mcpServer,
     );
@@ -2365,7 +2570,8 @@ export class LeaderGuard {
     const taskId = this.task?.id;
     // 명령(Bash) 요청은 "다시 묻지 않기"를 보지도 만들지도 않는다: 파일 기억이 있어도 그 파일로 출력하는 명령은 다시 묻는다
     const isBash = toolName === 'Bash' || !!ask.bash;
-    const scope = isBash || ask.readQueryKey ? null : rememberScope(ask, toolName, whoInfo);
+    // 맞춤 규칙(꼭 묻기)에 걸린 요청도 범위를 보지도 만들지도 않는다: 앞서 받은 "다시 묻지 않기"로 규칙을 지나칠 수 없다 (0.9.24)
+    const scope = isBash || ask.readQueryKey || ask.userRule ? null : rememberScope(ask, toolName, whoInfo);
     if (scope && taskId && approvals?.isGranted(taskId, scope.key)) {
       this.record(whoInfo.logName, toolName, 'allow', `이번 과제 동안 다시 묻지 않기로 승인된 범위: ${scope.key}`);
       return { behavior: 'allow', updatedInput: input };
@@ -2397,7 +2603,8 @@ export class LeaderGuard {
           detail: ask.detail,
           filePath: ask.filePath,
           ...(ask.change ? { change: ask.change } : {}),
-          ...(scope ? { rememberKey: scope.key, rememberLabel: scope.label } : {}),
+          // 맞춤 규칙으로 묻는 카드: 승인함이 기억을 만들지 않고 화면이 체크 칸을 띄우지 않게 표시한다
+          ...(scope ? { rememberKey: scope.key, rememberLabel: scope.label } : ask.userRule && !isBash ? { rememberKey: NO_REMEMBER_KEY } : {}),
           tool: isBash ? 'Bash' : toolName, // 승인함·화면이 Bash 요청이면 체크 칸·기억을 만들지 않게 (Bash 판단이면 도구 이름과 관계없이 'Bash')
         },
         signal,
@@ -2435,11 +2642,17 @@ export class LeaderGuard {
   }
 
   /** canUseTool: 훅이 'ask' 로 넘긴 일(또는 SDK 가 묻는 일)을 처리한다. 여기서는 오래 기다려도 된다. */
+  /** 훅이 묻기로 넘긴 도구 호출 → 그때의 실행 위치 (최근 200개) */
+  private readonly hookCwds = new Map<string, string>();
+
   readonly canUseTool: CanUseTool = async (toolName, input, options) => {
     const whoInfo = this.who(options.agentID);
     const cwd = this.deps.mission.targets[0] ?? this.deps.mission.home;
     // 실행 목록 승인은 실제 실행 위치를 아는 훅(PreToolUse)에서만 맞춰 본다. 여기서는 위치를 몰라 쓰지 않는다
-    const d = this.decide(toolName, input, cwd, whoInfo.isSub, options.mcpServer, false);
+    // 훅이 이 호출을 묻기로 넘겼을 때 본 실제 실행 위치: 맞춤 규칙(상대 경로)은 그 위치로도 본다. 기록이 없으면 전과 같다 (0.9.24)
+    const seenCwd = options.toolUseID ? this.hookCwds.get(options.toolUseID) : undefined;
+    if (options.toolUseID) this.hookCwds.delete(options.toolUseID);
+    const d = this.decide(toolName, input, cwd, whoInfo.isSub, options.mcpServer, false, seenCwd);
     if (d.type === 'allow' && toolName === PROPOSE_COMMANDS_TOOL) this.lastProposer = { label: whoInfo.label, isSub: whoInfo.isSub };
     if (d.type === 'allow') {
       this.record(whoInfo.logName, toolName, 'allow', d.reason);
@@ -2450,7 +2663,8 @@ export class LeaderGuard {
       if (d.blocked) this.noticeBlocked(whoInfo.label, d.blocked);
       return { behavior: 'deny', message: d.message ?? MSG_UNKNOWN };
     }
-    return this.waitApproval(d.ask!, input, whoInfo, options.agentID, toolName, options.signal);
+    // 맞춤 규칙으로 묻게 된 일은 원래 판단이 고쳐 둔 입력(검색에서 비밀 파일 빼기 등)을 그대로 이어 쓴다. 평소 묻는 일에는 고친 입력이 없어 전과 같다
+    return this.waitApproval(d.ask!, d.updatedInput ?? input, whoInfo, options.agentID, toolName, options.signal);
   };
 
   /** 훅: PreToolUse(빠른 판단) + PostToolUse(검색 결과 거르기). 훅 안에서는 기다리지 않는다. */
@@ -2461,7 +2675,7 @@ export class LeaderGuard {
         {
           onFailure: 'block', // 훅이 실패하면 도구를 막는다
           hooks: [
-            async (raw) => {
+            async (raw, toolUseID) => {
               const input = raw as PreToolUseHookInput;
               if (input.hook_event_name !== 'PreToolUse') return {};
               const isSub = !!input.agent_id;
@@ -2470,6 +2684,13 @@ export class LeaderGuard {
               const toolInput = (input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {}) as Record<string, unknown>;
               const cwd = input.cwd || mission.targets[0] || mission.home;
               const d = this.decide(input.tool_name, toolInput, cwd, isSub, input.mcp_server);
+              // 바로 허용이 아닌 호출은 그때의 실행 위치를 적어 둔다: canUseTool 이 맞춤 규칙을 같은 위치로 다시 본다 (0.9.24)
+              const useId = toolUseID ?? (input as { tool_use_id?: string }).tool_use_id;
+              if (d.type !== 'allow' && useId) {
+                this.hookCwds.delete(useId);
+                this.hookCwds.set(useId, cwd);
+                if (this.hookCwds.size > 200) this.hookCwds.delete(this.hookCwds.keys().next().value as string);
+              }
               if (d.type === 'allow' && input.tool_name === PROPOSE_COMMANDS_TOOL) this.lastProposer = { label: whoInfo.label, isSub };
               // 스킬을 꺼내 쓰는지: 스킬 보관함의 SKILL.md 를 읽으면 대화창에 알린다
               if (d.type === 'allow' && input.tool_name === 'Read' && typeof toolInput.file_path === 'string') {

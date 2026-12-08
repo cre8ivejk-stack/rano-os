@@ -2,6 +2,7 @@
 // 답할 카드 → 확인할 보고 → 기다리는 일 → 나중에 할 일 → 끝난 일. 진행 중인 일은 왼쪽 업무 목록에 있다(업무 하나가 곧 할 일 하나).
 // 사용자는 추가·제목 고치기·순서 바꾸기·삭제·상태 바꾸기(완료 포함)를 할 수 있다. 라노는 완료를 표시하지 못한다.
 import { el, mustGet } from './dom.js';
+import { widgetCard } from './widgets.js';
 
 const STATUS_LABEL: Record<TodoStatus, string> = {
   waiting: '대기',
@@ -37,6 +38,7 @@ export class TodoView {
   private doneOpen = false;
   private works = new Map<string, Work>();
   private workByTask = new Map<string, Work>();
+  private widgets: WidgetView[] = []; // 켜 둔 맞춤 칸
 
   private readonly groupsEl = mustGet<HTMLDivElement>('todo-groups');
   private readonly countEl = mustGet<HTMLSpanElement>('todo-count');
@@ -54,6 +56,15 @@ export class TodoView {
   onOpenCard: (id: string) => void = () => {};
   /** 업무 방 열기 */
   onOpenRoom: (workId: string) => void = () => {};
+  /** 맞춤 칸의 버튼: 정해 둔 말을 라노에게 보낸다 */
+  onWidgetPress: (id: string) => Promise<{ ok: boolean; message: string }> = async () => ({ ok: true, message: '' });
+
+  /** 맞춤 칸(켜 둔 것만 맨 위에 보인다) */
+  setWidgets(items: WidgetView[]): void {
+    if (!Array.isArray(items)) return;
+    this.widgets = items.filter((w) => w && w.on);
+    this.render();
+  }
 
   setApprovals(items: ApprovalRequest[]): void {
     if (!Array.isArray(items)) return;
@@ -257,6 +268,16 @@ export class TodoView {
     const mine = this.pending.length + review.length;
     this.countEl.textContent = mine ? `${mine}건` : '';
     this.groupsEl.replaceChildren();
+
+    // 맞춤 칸: 켜 둔 것이 있을 때만 맨 위에
+    if (this.widgets.length) {
+      const sec = el('section', 'todo-group turn-sec wg-sec');
+      sec.appendChild(el('h3', 'todo-group-title', '맞춤 칸'));
+      const box = el('div', 'wg-list');
+      for (const w of this.widgets) box.appendChild(widgetCard(w, { onPress: (id) => this.onWidgetPress(id) }));
+      sec.appendChild(box);
+      this.groupsEl.appendChild(sec);
+    }
 
     if (!this.loaded) {
       this.groupsEl.appendChild(el('p', 'todo-empty', '할 일 목록을 불러오지 못했어요.'));

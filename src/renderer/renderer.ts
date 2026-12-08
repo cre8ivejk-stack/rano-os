@@ -14,6 +14,9 @@ import { bindComposer, el, mustGet, setRoleLabels, setZoneInfo } from './dom.js'
 import { SetupGuide } from './setup.js';
 import { ImageTray } from './attach.js';
 import { skillSuggestCard } from './orgSkills.js';
+import { widgetProposalCard } from './widgets.js';
+import { automationProposalCard, updateAutos } from './pieceAutos.js';
+import { ruleProposalCard, updateRules } from './pieceRules.js';
 import { AccountButton } from './account.js';
 import { SettingsButton } from './settings.js';
 import { SearchButton } from './search.js';
@@ -495,6 +498,15 @@ function handleChatEvent(e: RanoUiEvent): void {
     case 'skillSuggest':
       chat.addCard(skillSuggestCard(e.need, e.items, () => void org.load()), e.at);
       break;
+    case 'widgetProposal':
+      chat.addCard(widgetProposalCard(e.proposal, (token) => rano.widgetInstall(token)), e.at);
+      break;
+    case 'automationProposal':
+      chat.addCard(automationProposalCard(e.proposal, (token) => rano.automationInstall(token)), e.at);
+      break;
+    case 'ruleProposal':
+      chat.addCard(ruleProposalCard(e.proposal, (token) => rano.ruleInstall(token)), e.at);
+      break;
     case 'orgProposal':
       chat.addCard(
         proposalCard(e.proposal, () => {
@@ -518,6 +530,13 @@ function handleEvent(e: RanoUiEvent): void {
   } else if (e.kind === 'works') {
     rooms.setWorks(e.items);
     todo.setWorks(e.items);
+  } else if (e.kind === 'widgets') {
+    todo.setWidgets(e.items);
+    org.setWidgets(e.items);
+  } else if (e.kind === 'automations') {
+    updateAutos(e.items);
+  } else if (e.kind === 'rules') {
+    updateRules(e.items);
   } else if (e.kind === 'approvals') {
     approvals.update(e.items);
     chatNow.setApprovals(e.items);
@@ -593,6 +612,8 @@ async function start(): Promise<void> {
   void outputs.load();
   rano.outputsList().then((items) => board.office.setOutputsCount(Array.isArray(items) ? items.filter((x) => x.status === 'done').length : 0)).catch(() => undefined);
   void rano.worksList().then((items) => { rooms.setWorks(items); todo.setWorks(items); }).catch(() => rooms.render());
+  todo.onWidgetPress = (id) => rano.widgetPress(id);
+  void rano.widgetsList().then((items) => todo.setWidgets(items)).catch(() => undefined);
   await todo.load(); // 보고 카드의 [확인 완료]가 할 일 상태를 보므로 대화 기록보다 먼저
   void org.load();
   try {
