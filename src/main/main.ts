@@ -48,7 +48,7 @@ import { spawn } from 'node:child_process';
 import { initUsage, refreshPlanLimits, usageSummary } from './engine/usage.js';
 import { searchAll } from './engine/search.js';
 import { TelegramBridge } from './mobile/telegram.js';
-import { candidates as connectorCandidates, importConnector, initConnectors, listConnectors, removeConnector, setConnectorSecret, setMissionConnectors } from './connectors/connectors.js';
+import { candidates as connectorCandidates, importConnector, initConnectors, listConnectors, loginConnector, removeConnector, setConnectorSecret, setMissionConnectors } from './connectors/connectors.js';
 import { registryList, autoSkills, setAutoSkills, initSkills, installSkill, installTools, listSkills, previewSkill, readSkill, removeSkill, roleSkills, setRoleSkills, toolsStatus } from './skills/skills.js';
 import { attachmentDataUrl, attachmentFile, isImage, saveAttachments } from './engine/attachments.js';
 import { buildStatusNote } from './engine/ranoStatus.js';
@@ -716,6 +716,7 @@ async function boot() {
   ipcMain.handle('connectors:candidates', () => connectorCandidates());
   ipcMain.handle('connectors:import', (_e, n: unknown) => importConnector(String(n ?? '')));
   ipcMain.handle('connectors:set-secret', (_e, n: unknown, k: unknown, v: unknown) => setConnectorSecret(String(n ?? ''), String(k ?? ''), String(v ?? '')));
+  ipcMain.handle('connectors:login', (_e, n: unknown) => loginConnector(String(n ?? '')));
   ipcMain.handle('connectors:remove', (_e, n: unknown) => removeConnector(String(n ?? '')));
   ipcMain.handle('connectors:set-mission', (_e, id: unknown, names: unknown) => setMissionConnectors(String(id ?? ''), Array.isArray(names) ? names.filter((x): x is string => typeof x === 'string') : []));
   ipcMain.handle('tools:status', () => toolsStatus());

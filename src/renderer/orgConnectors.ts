@@ -36,10 +36,22 @@ export function connectorsSection(notice: Notice, missions: () => { id: string; 
       top.appendChild(rm);
       card.appendChild(top);
       // 리더가 마지막으로 과제를 시작할 때 본 상태: 로그인이 풀렸거나 붙지 못했으면 여기서 알린다
-      if (c.state === 'needsAuth')
-        card.appendChild(el('p', 'org-problem', `로그인이 필요해요. 터미널에서 claude 를 켜고 /mcp 를 입력해 ${c.label} 을(를) 골라 로그인해 주세요. 로그인한 뒤 맡기는 과제부터 쓸 수 있어요.`));
-      else if (c.state === 'failed') card.appendChild(el('p', 'org-problem', '마지막 과제에서 이 연결에 붙지 못했어요. 사내망·VPN 과 연결 프로그램을 확인해 주세요.'));
-      else if (c.state === 'ok') card.appendChild(el('p', 'org-hint', '마지막 과제에서 잘 연결됐어요.'));
+      const when = c.stateAt ? ` (${new Date(c.stateAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}에 봄)` : '';
+      if (c.state === 'needsAuth') card.appendChild(el('p', 'org-problem', `로그인이 필요해요${when}. 아래 [로그인]을 누르면 브라우저가 열려요. 로그인한 뒤 맡기는 과제부터 쓸 수 있어요.`));
+      else if (c.state === 'failed') card.appendChild(el('p', 'org-problem', `마지막 과제에서 이 연결에 붙지 못했어요${when}. 사내망·VPN 과 연결 프로그램을 확인해 주세요. 다음 과제에서 다시 붙여 봐요.`));
+      else if (c.state === 'ok') card.appendChild(el('p', 'org-hint', `잘 연결됐어요${when}.`));
+      // 주소로 접속하는 연결은 앱에서 바로 다시 로그인할 수 있다 (0.9.25). 로그인이 풀렸다고 본 적이 없어도 눌러 둘 수 있다
+      if (c.transport !== 'stdio') {
+        const login = button(c.state === 'needsAuth' ? '로그인' : '다시 로그인', c.state === 'needsAuth' ? 'btn btn-small btn-confirm' : 'btn btn-small');
+        login.addEventListener('click', async () => {
+          login.disabled = true;
+          login.textContent = '브라우저에서 로그인해 주세요…';
+          const r = await window.rano.connectorLogin(c.name).catch(() => ({ ok: false, message: '로그인을 시작하지 못했어요' }));
+          notice.show(r.message, r.ok);
+          void draw();
+        });
+        card.appendChild(login);
+      }
       // 사람마다 다른 키: 이 맥 사용자가 직접 넣는다(키체인 암호화, 화면에 다시 보이지 않음)
       const keys = el('div', 'connector-keys');
       const keyHint = c.secretEnv.length

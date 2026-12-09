@@ -365,6 +365,9 @@ const api: RanoApi = {
   connectorSetSecret(name: string, key: string, value: string): Promise<any> {
     return ipcRenderer.invoke('connectors:set-secret', String(name ?? ''), String(key ?? ''), String(value ?? '').slice(0, 8000));
   },
+  connectorLogin(name: string): Promise<any> {
+    return ipcRenderer.invoke('connectors:login', String(name ?? ''));
+  },
   connectorRemove(name: string): Promise<any> {
     return ipcRenderer.invoke('connectors:remove', String(name ?? ''));
   },

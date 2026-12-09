@@ -3,6 +3,7 @@
 //   rano.json 에 쓰지 않고 맥 키체인으로 암호화해 데이터 폴더 runs/secrets 에 둔다
 // - 미션마다 쓸 연결을 고른다(rano.json missions[].connectors). 고른 미션의 리더·팀원만 그 도구를 받는다
 // - 읽기 도구(검색·조회)는 바로, 그 밖(만들기·고치기·댓글·지우기 등)은 승인함(external)을 거친다(leaderPermissions)
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { safeStorage } from 'electron';
 import type { ConnectorCandidate, ConnectorInfo, MissionConfig, RanoConfig } from '../../shared/types.js';
 import { readRaw, writeRaw } from '../admin/paths.js';
+import { claudeBinaryPath } from '../engine/claudeBinary.js';
+import { connectorLoginResult, describeConnectorStates } from './readTools.js';
 
 const NAME_RE = /^[a-zA-Z0-9_-]{1,40}$/;
 const SECRET_NAME = /token|secret|key|pass|pwd|auth|cookie|credential|session/i;
@@ -73,6 +76,62 @@ export function candidates(): ConnectorCandidate[] {
 const lastState = new Map<string, { state: 'ok' | 'needsAuth' | 'failed'; at: string }>();
 export function noteConnectorState(name: string, state: 'ok' | 'needsAuth' | 'failed'): void {
   lastState.set(name, { state, at: new Date().toISOString() });
+}
+
+/** 라노가 읽는 연결 상태 글: 마지막으로 본 상태와 그 시각 (0.9.25) */
+export function describeConnectors(now = Date.now()): string {
+  return describeConnectorStates(listConnectors(), now);
+}
+
+let loggingIn: string | null = null;
+/**
+ * 로그인이 풀린 주소 접속 연결에 다시 로그인한다 (0.9.25). 앱에 든 Claude 실행 파일의 `mcp login` 을 그대로 쓴다:
+ * 브라우저가 열리고, 로그인하면 이 맥 안에서만 받는 잠깐의 돌아오는 길로 끝난다. 로그인 정보는 Claude Code 와 같은 보관소에 둔다(앱은 값을 보지 않는다).
+ */
+export function loginConnector(name: string): Promise<{ ok: boolean; message: string }> {
+  const c = cfg?.connectors?.[name];
+  if (!c) return Promise.resolve({ ok: false, message: '그 연결을 찾지 못했어요' });
+  if (c.transport === 'stdio') return Promise.resolve({ ok: false, message: '이 연결은 이 맥의 연결 프로그램이 직접 로그인해요. 앱에서 따로 로그인할 것이 없어요.' });
+  if (loggingIn) return Promise.resolve({ ok: false, message: '로그인 창이 이미 열려 있어요. 브라우저에서 마저 로그인해 주세요.' });
+  const bin = claudeBinaryPath();
+  if (!bin) return Promise.resolve({ ok: false, message: 'Claude 실행 파일을 찾지 못했어요' });
+  loggingIn = name;
+  return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.ANTHROPIC_API_KEY;
+    delete env.ANTHROPIC_AUTH_TOKEN;
+    // 로그인 프로그램은 터미널이 있어야 기다린다. 맥에서는 script 로 가짜 터미널을 붙인다(입력은 주지 않는다. 입력을 pipe 로 주면 script 가 바로 꺼진다)
+    const viaPty = process.platform === 'darwin' && existsSync('/usr/bin/script');
+    const child = viaPty
+      ? spawn('/usr/bin/script', ['-q', '/dev/null', bin, 'mcp', 'login', name], { env, cwd: homedir(), stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      : spawn(bin, ['mcp', 'login', name], { env, cwd: homedir(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const stop = () => {
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGTERM'); // 묶음째 끈다(script 와 그 안의 로그인 프로그램)
+      } catch {
+        child.kill();
+      }
+    };
+    let out = '';
+    child.stdout.on('data', (d) => (out = (out + String(d)).slice(-4000)));
+    child.stderr.on('data', (d) => (out = (out + String(d)).slice(-4000)));
+    let timedOut = false;
+    const t = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, 5 * 60_000);
+    const done = (r: { ok: boolean; message: string }) => {
+      clearTimeout(t);
+      loggingIn = null;
+      resolve(r);
+    };
+    child.on('error', () => done({ ok: false, message: '로그인 프로그램을 켜지 못했어요' }));
+    child.on('close', (code, signal) => {
+      const r = connectorLoginResult(c.label, name, out, code, timedOut ? 'SIGTERM' : signal);
+      if (r.ok) noteConnectorState(name, 'ok');
+      done(r);
+    });
+  });
 }
 
 export function listConnectors(): ConnectorInfo[] {

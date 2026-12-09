@@ -288,7 +288,7 @@ export class MissionLeader implements MissionLeaderApi {
       const label = this.config.connectors?.[name]?.label ?? name;
       const text =
         state === 'needsAuth'
-          ? `⚠️ ${label} 연결이 로그인되지 않았어요. ${this.mission.name} 리더는 이 연결 없이 일을 계속해요(이 연결로 하는 확인은 못 해요). 터미널에서 claude 를 켜고 /mcp 를 입력해 ${label} 을(를) 골라 로그인해 주세요. 로그인한 뒤 맡기는 과제부터 쓸 수 있어요.`
+          ? `⚠️ ${label} 연결이 로그인되지 않았어요. ${this.mission.name} 리더는 이 연결 없이 일을 계속해요(이 연결로 하는 확인은 못 해요). 조직 탭 › 연결에서 ${label} 의 [로그인]을 눌러 주세요(브라우저가 열려요). 로그인한 뒤 맡기는 과제부터 쓸 수 있어요.`
           : `⚠️ ${label} 연결에 붙지 못했어요(${connectorFailReason(s.error)}). ${this.mission.name} 리더는 이 연결 없이 일을 계속해요. 다음 과제를 시작할 때 다시 붙여 보고, 붙으면 알려 드려요.`;
       this.safe(() => this.tracker.activity('앱', text));
       this.safe(() => this.uiEmit({ kind: 'activity', text, at: new Date().toISOString() }));
@@ -546,7 +546,7 @@ export class MissionLeader implements MissionLeaderApi {
         })
       : null;
     const env = buildSdkEnv(config);
-    env.MCP_TIMEOUT = env.MCP_TIMEOUT ?? '12000'; // 외부 연결이 붙기를 기다리는 한도(기본 30초 → 12초). 평소에는 몇 초 안에 붙는다
+    env.MCP_TIMEOUT = env.MCP_TIMEOUT ?? '30000'; // 외부 연결이 붙기를 기다리는 한도. 그날 첫 연결은 12초를 넘기는 일이 잦아 30초로 되돌렸다(0.9.25). 닿지 않는 주소는 위에서 미리 빼므로 시작이 늦어지지 않는다
     delete env.MCP_TOOL_TIMEOUT; // 승인 대기(request_approval)가 도구 시간 제한에 걸리지 않게
     // 시험 도구·mktemp·tempfile 이 쓰는 임시 폴더도 이 미션 임시 폴더로(모든 미션이 같이 쓰는 /tmp 대신)
     if (tmpReady) env.TMPDIR = tmpDir;
@@ -619,11 +619,23 @@ export class MissionLeader implements MissionLeaderApi {
               const ask = (q as { mcpServerStatus?: () => Promise<{ name: string; status: string; error?: string }[]> }).mcpServerStatus;
               if (typeof ask === 'function') servers = await Promise.race([ask.call(q), new Promise<typeof servers>((r) => setTimeout(() => r(servers), 3000))]).catch(() => servers);
             }
-            if (this.noteConnectors(servers)) {
-              const later = setTimeout(() => {
-                const ask = (q as { mcpServerStatus?: () => Promise<{ name: string; status: string }[]> }).mcpServerStatus;
-                if (typeof ask === 'function') void ask.call(q).then((list) => this.noteConnectors(list)).catch(() => undefined);
-              }, 12_000);
+            // 붙지 못한 연결은 바로 알리지 않고 한 번 더 붙여 본 뒤에 알린다 (0.9.25). 그날 첫 연결이 느려 생기는 헛경고를 줄인다
+            const failedNow = servers.filter((x) => x.status === 'failed' && (mission.connectors ?? []).includes(x.name)).map((x) => x.name);
+            const askStatus = (): Promise<{ name: string; status: string; error?: string }[]> => {
+              const ask = (q as { mcpServerStatus?: () => Promise<{ name: string; status: string; error?: string }[]> }).mcpServerStatus;
+              return typeof ask === 'function' ? ask.call(q) : Promise.resolve(servers);
+            };
+            if (failedNow.length) {
+              const firstTry = servers;
+              const again = (q as { reconnectMcpServer?: (n: string) => Promise<void> }).reconnectMcpServer;
+              void (async () => {
+                await new Promise((r) => setTimeout(r, 5000));
+                if (typeof again === 'function') await Promise.race([Promise.allSettled(failedNow.map((n) => again.call(q, n))), new Promise((r) => setTimeout(r, 40_000))]);
+                this.noteConnectors(await askStatus().catch(() => firstTry));
+              })().catch(() => this.noteConnectors(firstTry));
+            }
+            if (this.noteConnectors(servers.filter((x) => !failedNow.includes(x.name)))) {
+              const later = setTimeout(() => void askStatus().then((list) => this.noteConnectors(list.filter((x) => !failedNow.includes(x.name)))).catch(() => undefined), 32_000);
               later.unref?.();
             }
           } else if (msg.subtype === 'task_notification' && msg.tool_use_id) {

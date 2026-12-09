@@ -49,8 +49,39 @@ export function connectorFailReason(error?: string): string {
   if (/timed? ?out|timeout|etimedout/.test(e)) return '서버가 제때 답하지 않았어요. 사내망·VPN 을 방금 켰다면 잠시 뒤 다시 붙어요';
   if (/enotfound|eai_again|getaddrinfo|dns/.test(e)) return '서버 주소를 찾지 못했어요. 사내망·VPN 이 꺼져 있을 수 있어요';
   if (/econnrefused|econnreset|ehostunreach|enetunreach|socket hang up|network/.test(e)) return '서버에 닿지 않았어요. 사내망·VPN 을 확인해 주세요';
-  if (/\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid[_ ]token|expired/.test(e)) return '로그인이 만료됐거나 권한이 없어요. 터미널 claude 의 /mcp 에서 다시 로그인해 주세요';
+  if (/\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid[_ ]token|expired/.test(e)) return '서버가 로그인을 받아 주지 않았어요(인증 거부). 잠깐 그럴 수도 있어서 다음 과제에서 다시 붙여 봐요. 계속되면 조직 탭 › 연결에서 확인해 주세요';
   if (/enoent|not found|spawn|command/.test(e)) return '이 맥의 연결 프로그램을 켜지 못했어요(프로그램이 없거나 경로가 바뀜)';
   if (/certificate|ssl|tls/.test(e)) return '보안 인증서 확인에 실패했어요. 사내망·VPN 을 확인해 주세요';
   return '연결 프로그램이 오류를 냈어요. 잠시 뒤 다음 과제에서 다시 붙여 봐요';
+}
+
+/** 로그인 프로그램(`claude mcp login`)이 낸 글로 결과를 가린다 (0.9.25). 끝남 번호만으로는 알 수 없어 글을 함께 본다 */
+export function connectorLoginResult(label: string, name: string, out: string, code: number | null, signal: string | null): { ok: boolean; message: string } {
+  if (signal) return { ok: false, message: '5분 안에 로그인이 끝나지 않아 닫았어요. 다시 눌러 주세요.' };
+  if (/No MCP server named/i.test(out)) return { ok: false, message: `이 맥의 Claude Code 설정에 ${name} 연결이 없어요. 터미널에서 claude 를 켜고 /mcp 로 로그인해 주세요.` };
+  // 성공하면 "Authenticated with …" 를 낸다. 그 글이 없으면 끝남 번호가 0 이어도 성공으로 보지 않는다
+  if (code !== 0 || !/Authenticated with/i.test(out)) return { ok: false, message: `${label} 로그인이 끝나지 않았어요. 사내망·VPN 을 확인하고 다시 눌러 주세요.` };
+  return { ok: true, message: `${label} 에 로그인했어요. 다음에 맡기는 과제부터 쓸 수 있어요.` };
+}
+
+/** 라노가 읽는 연결 상태 글: 연결마다 앱이 마지막으로 본 상태와 그 시각 (0.9.25) */
+export function describeConnectorStates(
+  list: { name: string; label: string; usedBy: string[]; state?: 'ok' | 'needsAuth' | 'failed'; stateAt?: string }[],
+  now = Date.now(),
+): string {
+  if (!list.length) return '가져온 외부 연결이 없어요.';
+  const WORD = { ok: '잘 연결됨', needsAuth: '로그인 필요', failed: '붙지 못함' } as const;
+  const lines = list.map((c) => {
+    const used = c.usedBy.length ? `쓰는 미션: ${c.usedBy.join(', ')}` : '쓰는 미션 없음';
+    if (!c.state || !c.stateAt) return `- ${c.label}(${c.name}): 앱을 켠 뒤로 아직 본 적 없음 · ${used}`;
+    const min = Math.max(0, Math.round((now - new Date(c.stateAt).getTime()) / 60_000));
+    const ago = min < 1 ? '방금' : min < 60 ? `${min}분 전` : `${Math.round(min / 60)}시간 전`;
+    return `- ${c.label}(${c.name}): ${WORD[c.state]} · ${ago}에 봄(${c.stateAt}) · ${used}`;
+  });
+  return [
+    '앱이 마지막으로 본 외부 연결 상태예요(과제를 시작할 때나 사용자가 로그인했을 때 본 것).',
+    ...lines,
+    '이보다 앞선 기억·메모의 연결 오류는 그때의 일이에요. 본 지 오래됐거나 본 적이 없으면 단정하지 말고 다시 시험해 보자고 권하세요.',
+    '"로그인 필요"는 사용자가 조직 탭 › 연결의 [로그인] 버튼으로 풀 수 있어요.',
+  ].join('\n');
 }

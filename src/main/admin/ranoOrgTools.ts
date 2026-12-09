@@ -10,6 +10,7 @@ import { ORG_MCP_NAME, type Emit, type MissionProposal, type RanoConfig, type Ro
 import type { OrgAdminApi } from './orgAdmin.js';
 import { shrinkHome, zonePath, zoneRoot, zoneText } from './paths.js';
 import { listSkills, recommendSkills } from '../skills/skills.js';
+import { describeConnectors } from '../connectors/connectors.js';
 
 function text(t: string, isError = false) {
   return { content: [{ type: 'text' as const, text: t }], ...(isError ? { isError: true } : {}) };
@@ -179,6 +180,13 @@ export function createOrgMcpServer(org: OrgAdminApi, emit: Emit, config: RanoCon
     },
   );
 
+  const connShow = tool(
+    'connectors_show',
+    '외부 연결(Confluence 같은 서비스)마다 앱이 마지막으로 본 상태와 그 시각, 쓰는 미션을 봅니다. 연결이 되는지·로그인이 풀렸는지를 말하기 전에 부르세요. 읽기만 합니다.',
+    {},
+    async () => text(describeConnectors()),
+  );
+
   const recommend = tool(
     'recommend_skills',
     [
@@ -203,5 +211,5 @@ export function createOrgMcpServer(org: OrgAdminApi, emit: Emit, config: RanoCon
     { annotations: { readOnlyHint: true } },
   );
 
-  return createSdkMcpServer({ name: ORG_MCP_NAME, version: '0.1.0', tools: [overview, propose, open, recommend, ...extra] });
+  return createSdkMcpServer({ name: ORG_MCP_NAME, version: '0.1.0', tools: [overview, propose, open, recommend, connShow, ...extra] });
 }

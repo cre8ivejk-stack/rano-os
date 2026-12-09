@@ -186,6 +186,7 @@ const TOOL_LABELS: Record<string, string> = {
   propose_mission: '미션 구성안 만드는 중',
   open_mission_proposal: '구성안 여는 중',
   recommend_skills: '스킬 찾아보는 중',
+  connectors_show: '외부 연결 상태 보는 중',
   propose_widget: '맞춤 칸 구성안 만드는 중',
   widgets_show: '맞춤 칸 읽는 중',
   propose_automation: '때맞춰 하는 일 구성안 만드는 중',

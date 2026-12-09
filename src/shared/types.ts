@@ -646,6 +646,7 @@ export interface RanoApi {
   connectorCandidates(): Promise<ConnectorCandidate[]>;
   connectorImport(name: string): Promise<{ ok: boolean; message: string }>;
   connectorRemove(name: string): Promise<{ ok: boolean; message: string }>;
+  connectorLogin(name: string): Promise<{ ok: boolean; message: string }>;
   connectorSetSecret(name: string, key: string, value: string): Promise<{ ok: boolean; message: string }>;
   setMissionConnectors(missionId: string, names: string[]): Promise<{ ok: boolean; message: string }>;
   toolsStatus(): Promise<ToolsStatus>;
