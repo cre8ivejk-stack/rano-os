@@ -82,6 +82,24 @@ export function parseTime(v: unknown): string | null {
   return `${pad(h)}:${pad(min)}`;
 }
 
+/** 매일 하는 일 하나에 적을 수 있는 시각 수 (하루 몇 번 살피기) */
+export const MAX_DAILY_TIMES = 4;
+
+/** 시각 여러 개를 쉼표로 적은 글('09:00,13:00,17:00')을 읽어요. 이른 순서로 맞추고 겹친 것은 하나로. 틀리거나 너무 많으면 null */
+export function parseTimes(v: unknown): string[] | null {
+  if (typeof v !== 'string') return null;
+  const parts = v.split(/[,，\s]+/).filter(Boolean);
+  if (!parts.length) return null;
+  const out = new Set<string>();
+  for (const p of parts) {
+    const t = parseTime(p);
+    if (!t) return null;
+    out.add(t);
+  }
+  if (out.size > MAX_DAILY_TIMES) return null;
+  return [...out].sort();
+}
+
 /** 사용자가 정할 수 있는 칸만 검사해서 깨끗하게 만들어요. missionIds 가 null 이면 미션이 있는지는 보지 않아요 */
 function cleanBody(input: unknown, missionIds: string[] | null): { ok: true; body: Body } | { ok: false; message: string } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('자동 일 설정을 읽지 못했어요. 이름, 계기, 행동, 글을 적어 주세요.');
@@ -109,9 +127,9 @@ function cleanBody(input: unknown, missionIds: string[] | null): { ok: true; bod
   if (trigger === 'daily') {
     if (given(o.missionId)) return fail('매일 정해진 시각에 하는 일에는 미션(missionId)을 정할 수 없어요. missionId 를 빼 주세요.');
     if (!given(o.time)) return fail("매일 하는 일에는 시각(time)을 '09:00' 처럼 적어 주세요.");
-    const time = parseTime(o.time);
-    if (!time) return fail("시각(time)은 24시간으로 '09:00', '18:30' 처럼 적어 주세요.");
-    body.time = time;
+    const times = parseTimes(o.time);
+    if (!times) return fail(`시각(time)은 24시간으로 '09:00', '18:30' 처럼 적어 주세요. 하루 여러 번이면 '09:00,13:00,17:00' 처럼 쉼표로 ${MAX_DAILY_TIMES}개까지 적을 수 있어요.`);
+    body.time = times.join(',');
   } else {
     if (given(o.time)) return fail('시각(time)은 매일 하는 일(daily)에만 쓸 수 있어요. time 을 빼 주세요.');
     if (given(o.missionId)) {
@@ -170,17 +188,33 @@ export function localDay(now: Date): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/** 오늘 이미 지난 시각 가운데 가장 늦은 것. 아직 첫 시각 전이면 null */
+export function dueSlot(spec: AutomationSpec, now: Date): string | null {
+  if (!spec || spec.trigger !== 'daily') return null;
+  const times = parseTimes(spec.time);
+  if (!times) return null;
+  const cur = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  let slot: string | null = null;
+  for (const t of times) if (t <= cur) slot = t;
+  return slot;
+}
+
 /**
  * 매일 하는 일을 지금 해야 하는지 봐요.
- * 오늘 정해진 시각이 지났고 오늘 아직 안 했을 때만 참이에요. 맥을 늦게 깨워도 그날 한 번은 하고, 지난날 몫은 하지 않아요.
+ * 오늘 정해진 시각이 지났고 그 시각 몫을 아직 안 했을 때만 참이에요. 맥을 늦게 깨워도 지나간 시각이 여럿이면 가장 늦은 것 한 번만 하고, 지난날 몫은 하지 않아요.
+ * lastFiredSlot 은 마지막으로 한 시각('HH:MM'). 없으면(예전 기록) 그날 첫 시각을 한 것으로 봐요.
  */
-export function dailyDue(spec: AutomationSpec, lastFiredDay: string | undefined, now: Date): boolean {
+export function dailyDue(spec: AutomationSpec, lastFiredDay: string | undefined, now: Date, lastFiredSlot?: string): boolean {
   if (!spec || !spec.on || spec.trigger !== 'daily') return false;
-  const time = parseTime(spec.time);
-  if (!time) return false;
-  const [h, m] = time.split(':').map(Number);
-  if (now.getHours() * 60 + now.getMinutes() < h * 60 + m) return false;
-  return lastFiredDay !== localDay(now);
+  const slot = dueSlot(spec, now);
+  if (!slot) return false;
+  if (lastFiredDay !== localDay(now)) return true;
+  const done = lastFiredSlot ?? parseTimes(spec.time)?.[0] ?? slot;
+  return done < slot;
+}
+
+function timesShown(spec: AutomationSpec): string {
+  return (parseTimes(spec.time) ?? []).join(', ');
 }
 
 /** 어떤 계기로 실행됐는지 한 줄로 */
@@ -195,7 +229,7 @@ function contextLine(spec: AutomationSpec, ev: AutoEvent | { kind: 'daily' }): s
     case 'workDone':
       return `(계기: 업무 끝남 — ${cut(oneLine(ev.title), MAX_CONTEXT)})`;
     default:
-      return `(계기: 매일 ${spec.time ?? ''})`.replace(' )', ')');
+      return `(계기: 매일 ${timesShown(spec)})`.replace(' )', ')');
   }
 }
 
@@ -229,7 +263,7 @@ export function describeWhen(spec: AutomationSpec, missionName?: string): string
     case 'workDone':
       return name ? `미션 '${name}'의 업무를 끝내면` : '업무를 끝내면';
     default:
-      return `매일 ${spec.time ?? ''} 에`.replace('  ', ' ');
+      return `매일 ${timesShown(spec)} 에`.replace('  ', ' ');
   }
 }
 
@@ -259,4 +293,37 @@ export function buildAutoView(spec: AutomationSpec, state: AutoRunState | undefi
   if (state?.lastRunAt) view.lastRunAt = state.lastRunAt;
   if (state?.lastNote) view.lastNote = state.lastNote;
   return view;
+}
+
+// ---------- 준비된 자동 일 (0.9.27) ----------
+// 사용자가 조직 탭 ‘맞춤’에서 단추로 바로 넣는 것. 라노에게 정해 둔 말을 하는 매일 일이고, 새 과제를 맡기지 않게 적어 뒀어요.
+export interface AutoPreset {
+  key: string;
+  title: string;
+  time: string;
+  text: string;
+  about: string; // 화면에 보일 설명 한 줄
+}
+export const AUTO_PRESETS: AutoPreset[] = [
+  {
+    key: 'brief',
+    title: '아침 브리핑',
+    time: '08:30',
+    text: '아침 브리핑을 해 주세요. 답을 기다리는 승인 카드, 어제부터 온 리더 보고와 끝난 업무, 오늘 할 일, 돌고 있는 과제를 보고 오늘 먼저 챙길 것 세 가지를 짧게 정리해 주세요. 새 과제는 맡기지 않아요.',
+    about: '매일 아침 라노가 기다리는 카드·어제 보고·오늘 할 일을 묶어 먼저 챙길 것을 알려 줘요.',
+  },
+  {
+    key: 'watch',
+    title: '하루 세 번 살피기',
+    time: '11:00,14:00,17:00',
+    text: "지금 상태를 살펴 주세요. 오래 기다리는 승인 카드, 멈췄거나 잘 끝나지 않은 과제, 붙지 못한 외부 연결, 밀린 할 일 가운데 제가 챙길 것이 있으면 짧게 알려 주세요. 없으면 '챙길 것 없음' 한 줄만 답해요. 새 과제는 맡기지 않아요.",
+    about: '하루 세 번 라노가 앱 안을 읽기만 살피고, 챙길 것이 있을 때만 알려 줘요.',
+  },
+];
+
+/** 준비된 자동 일을 설정으로 만들어요 */
+export function presetSpec(key: string, now: Date): SpecResult {
+  const p = AUTO_PRESETS.find((x) => x.key === key);
+  if (!p) return fail('그 준비된 자동 일을 찾지 못했어요.');
+  return normalizeAutomation({ title: p.title, trigger: 'daily', time: p.time, action: 'tellRano', text: p.text }, [], now);
 }

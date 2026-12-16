@@ -745,6 +745,8 @@ async function boot() {
   ipcMain.handle('automations:list', () => autos.list());
   ipcMain.handle('automations:install', (_e, t: unknown) => autos.install(String(t ?? '')));
   ipcMain.handle('automations:set-on', (_e, id: unknown, on: unknown) => autos.setOn(String(id ?? ''), on === true));
+  ipcMain.handle('automations:presets', () => autos.presets());
+  ipcMain.handle('automations:install-preset', (_e, k: unknown) => autos.installPreset(String(k ?? '')));
   ipcMain.handle('automations:remove', (_e, id: unknown) => autos.remove(String(id ?? '')));
   ipcMain.handle(IPC.usageSummary, async () => {
     // 화면을 열 때 사용 한도 % 를 새로 받는다(2분에 한 번까지, 메시지는 보내지 않음)

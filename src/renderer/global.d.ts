@@ -120,7 +120,7 @@ interface AutomationSpec {
   title: string; // 이름 (40자)
   trigger: AutoTrigger;
   missionId?: string; // 한 미션의 일에만 (daily 에는 못 씀)
-  time?: string; // daily 일 때 'HH:MM' (이 맥의 시각)
+  time?: string; // daily 일 때 'HH:MM' (이 맥의 시각). 하루 여러 번이면 쉼표로 4개까지 'HH:MM,HH:MM'
   action: AutoAction;
   text: string; // 라노에게 보낼 말 / 알림 글 / 할 일 제목 (200자)
   on: boolean;
@@ -604,6 +604,8 @@ interface RanoApi {
   automationInstall(token: string): Promise<{ ok: boolean; message: string }>;
   automationSetOn(id: string, on: boolean): Promise<{ ok: boolean; message: string }>;
   automationRemove(id: string): Promise<{ ok: boolean; message: string }>;
+  automationPresets(): Promise<{ key: string; title: string; when: string; about: string; added: boolean }[]>;
+  automationInstallPreset(key: string): Promise<{ ok: boolean; message: string }>;
   // 맞춤 조각 ③ 승인 규칙
   rulesList(): Promise<MissionRulesView[]>;
   ruleAdd(missionId: string, kind: 'ask' | 'deny', rule: UserRule): Promise<{ ok: boolean; message: string }>;

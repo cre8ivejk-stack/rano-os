@@ -10,11 +10,14 @@ import {
   AUTOMATION_ID,
   buildAutoView,
   dailyDue,
+  dueSlot,
   localDay,
   matches,
   MAX_AUTOMATIONS,
   newAutomationId,
   normalizeAutomation,
+  presetSpec,
+  AUTO_PRESETS,
   reviveAutomation,
   type AutoEvent,
 } from './automationRules.js';
@@ -40,6 +43,7 @@ interface RunState {
   lastRunAt?: string;
   lastNote?: string;
   lastFiredDay?: string; // 매일 하는 일을 마지막으로 한 날
+  lastFiredSlot?: string; // 그날 마지막으로 한 시각('HH:MM'). 하루 여러 번 하는 일에 써요
 }
 
 const KEEP_PROPOSALS = 20; // 기억해 둘 구성안 수
@@ -131,6 +135,7 @@ export class AutomationEngine {
         if (typeof s.lastRunAt === 'string' && !Number.isNaN(Date.parse(s.lastRunAt))) st.lastRunAt = s.lastRunAt;
         if (typeof s.lastNote === 'string') st.lastNote = s.lastNote.slice(0, 200);
         if (typeof s.lastFiredDay === 'string' && DAY_KEY.test(s.lastFiredDay)) st.lastFiredDay = s.lastFiredDay;
+        if (typeof s.lastFiredSlot === 'string' && /^\d{2}:\d{2}$/.test(s.lastFiredSlot)) st.lastFiredSlot = s.lastFiredSlot;
         out[id] = st;
       }
     } catch {
@@ -230,9 +235,52 @@ export class AutomationEngine {
   private skipTodayIfLate(spec: AutomationSpec): void {
     const now = this.now();
     const today = localDay(now);
-    if (!dailyDue({ ...spec, on: true }, this.state[spec.id]?.lastFiredDay, now)) return;
-    this.stateFor(spec.id, today).lastFiredDay = today;
+    const on = { ...spec, on: true };
+    if (!dailyDue(on, this.state[spec.id]?.lastFiredDay, now, this.state[spec.id]?.lastFiredSlot)) return;
+    this.markFired(spec.id, today, dueSlot(on, now));
     this.saveState();
+  }
+
+  /** 매일 하는 일의 "이 시각 몫은 했음" 표시 */
+  private markFired(id: string, today: string, slot: string | null): void {
+    const st = this.stateFor(id, today);
+    st.lastFiredDay = today;
+    if (slot) st.lastFiredSlot = slot;
+    else delete st.lastFiredSlot;
+  }
+
+  /** 준비된 자동 일 목록(화면용). 같은 이름이 이미 들어 있으면 added 가 참이에요 */
+  presets(): { key: string; title: string; when: string; about: string; added: boolean }[] {
+    const have = new Set(this.load().map((s) => s.title));
+    return AUTO_PRESETS.map((p) => ({ key: p.key, title: p.title, when: `매일 ${p.time.split(',').join(', ')} 에`, about: p.about, added: have.has(p.title) }));
+  }
+
+  /** 사용자가 ‘맞춤’ 화면에서 준비된 자동 일의 [넣기]를 눌렀을 때 */
+  installPreset(key: string): { ok: boolean; message: string } {
+    const r = presetSpec(String(key ?? ''), this.now());
+    if (!r.ok) return { ok: false, message: r.message };
+    try {
+      const all = this.load();
+      if (all.some((s) => s.title === r.spec.title)) return { ok: false, message: `'${r.spec.title}'은 이미 들어 있어요.` };
+      let count = 0;
+      try {
+        count = readdirSync(this.dir).filter((n) => n.endsWith('.json')).length;
+      } catch {
+        count = 0;
+      }
+      if (count >= MAX_AUTOMATIONS) return { ok: false, message: `자동 일은 ${MAX_AUTOMATIONS}개까지 넣을 수 있어요. 안 쓰는 것을 지운 뒤 다시 넣어 주세요.` };
+      let id = r.spec.id;
+      for (let i = 0; i < 5 && existsSync(path.join(this.dir, `${id}.json`)); i++) id = newAutomationId();
+      if (existsSync(path.join(this.dir, `${id}.json`))) return { ok: false, message: '자동 일을 넣지 못했어요. 다시 눌러 주세요.' };
+      const spec: AutomationSpec = { ...r.spec, id, on: true };
+      delete this.state[id];
+      this.write(spec);
+      this.skipTodayIfLate(spec);
+    } catch {
+      return { ok: false, message: '자동 일을 저장하지 못했어요.' };
+    }
+    this.push();
+    return { ok: true, message: `'${r.spec.title}' 자동 일을 넣었어요. 시각과 말은 라노에게 말해 새로 만들면 바꿀 수 있어요.` };
   }
 
   /** 사용자가 카드에서 [넣기]를 눌렀을 때: 그 구성안을 저장해요 */
@@ -374,9 +422,9 @@ export class AutomationEngine {
       const now = this.now();
       const today = localDay(now);
       for (const spec of this.load()) {
-        if (!dailyDue(spec, this.state[spec.id]?.lastFiredDay, now)) continue;
-        // 행동보다 먼저 "오늘 했음"을 적어요. 도중에 앱이 꺼져도 두 번 하지 않아요
-        this.stateFor(spec.id, today).lastFiredDay = today;
+        if (!dailyDue(spec, this.state[spec.id]?.lastFiredDay, now, this.state[spec.id]?.lastFiredSlot)) continue;
+        // 행동보다 먼저 "이 시각 몫은 했음"을 적어요. 도중에 앱이 꺼져도 두 번 하지 않아요
+        this.markFired(spec.id, today, dueSlot(spec, now));
         this.saveState();
         this.run(spec, { kind: 'daily' });
       }

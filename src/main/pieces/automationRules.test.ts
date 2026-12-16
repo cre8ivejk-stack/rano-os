@@ -227,3 +227,38 @@ test('화면 모습: 기록의 날짜가 오늘이 아니면 오늘 횟수는 0'
   assert.equal(next.lastNote, '휴대폰으로 알렸어요', '마지막 결과는 남는다');
   assert.deepEqual(Object.keys(buildAutoView(spec, undefined, '2026-01-05', '알파')), ['id', 'title', 'on', 'when', 'does', 'todayCount']);
 });
+
+test('하루 여러 번: 시각을 쉼표로 4개까지 적고, 시각마다 한 번씩 한다', async () => {
+  const m = await import('./automationRules.js');
+  assert.deepEqual(m.parseTimes('17:00, 9:00,13:00,9:00'), ['09:00', '13:00', '17:00']);
+  assert.equal(m.parseTimes('09:00,10:00,11:00,12:00,13:00'), null, '5개는 받지 않는다');
+  assert.equal(m.parseTimes('09:00,25:00'), null);
+  const r = m.normalizeAutomation({ title: '살피기', trigger: 'daily', time: '17:00,11:00,14:00', action: 'tellRano', text: '살펴 주세요' }, [], new Date(2026, 0, 5, 8, 0));
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const spec = r.spec;
+  assert.equal(spec.time, '11:00,14:00,17:00');
+  assert.match(m.describeWhen(spec), /매일 11:00, 14:00, 17:00 에/);
+  const at = (h: number, min: number) => new Date(2026, 0, 5, h, min);
+  assert.equal(m.dailyDue(spec, undefined, at(10, 59)), false, '첫 시각 전');
+  assert.equal(m.dailyDue(spec, undefined, at(11, 0)), true);
+  assert.equal(m.dailyDue(spec, '2026-01-05', at(13, 0), '11:00'), false, '11시 몫은 함');
+  assert.equal(m.dailyDue(spec, '2026-01-05', at(14, 0), '11:00'), true, '14시 몫');
+  assert.equal(m.dueSlot(spec, at(18, 0)), '17:00', '늦게 깨어나면 가장 늦은 시각 하나만');
+  assert.equal(m.dailyDue(spec, '2026-01-05', at(18, 0), '17:00'), false);
+  assert.equal(m.dailyDue(spec, '2026-01-05', at(15, 0)), true, '예전 기록(시각 없음)은 첫 시각을 한 것으로 본다');
+  assert.equal(m.dailyDue(spec, '2026-01-04', at(11, 30), '17:00'), true, '다음 날은 다시 한다');
+});
+
+test('준비된 자동 일: 아침 브리핑·살피기는 검사를 지나고 새 과제를 맡기지 않게 적혀 있다', async () => {
+  const m = await import('./automationRules.js');
+  for (const p of m.AUTO_PRESETS) {
+    const r = m.presetSpec(p.key, new Date(2026, 0, 5, 8, 0));
+    assert.ok(r.ok, p.key);
+    if (!r.ok) continue;
+    assert.equal(r.spec.trigger, 'daily');
+    assert.equal(r.spec.action, 'tellRano');
+    assert.match(r.spec.text, /새 과제는 맡기지 않아요/);
+  }
+  assert.equal(m.presetSpec('nope', new Date()).ok, false);
+});

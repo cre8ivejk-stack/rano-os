@@ -29,7 +29,7 @@ export function automationProposalCard(p: AutomationProposal, onInstall: (token:
 
   // 미리 알아 둘 점
   if (p.spec.action === 'tellRano') card.appendChild(el('p', 'proposal-note', '라노가 저절로 일하는 만큼 사용량이 들어요. 하루 20번까지만 해요.'));
-  if (p.spec.trigger === 'daily') card.appendChild(el('p', 'proposal-note', '맥이 잠든 동안에는 울리지 않고, 깨어나면 그날 것을 한 번 해요.'));
+  if (p.spec.trigger === 'daily') card.appendChild(el('p', 'proposal-note', '맥이 잠든 동안에는 울리지 않고, 깨어나면 지나간 시각 가운데 가장 늦은 것을 한 번 해요.'));
 
   const go = button('넣기', 'btn btn-confirm');
   const msg = el('p', 'org-problem');
@@ -118,6 +118,41 @@ export function autosSection(notice: Notice): HTMLElement {
   const sec = el('div', 'au-section');
   sec.appendChild(el('h4', 'wg-sub-title', '때맞춰 하는 일'));
   sec.appendChild(el('p', 'pane-sub', '라노에게 ‘보고가 오면 휴대폰으로 알려 줘’, ‘매일 아침 9시에 할 일 정리해 줘’처럼 말하면 구성안 카드가 올라와요.'));
+  // 준비된 자동 일: 단추 하나로 넣는다 (아침 브리핑, 하루 세 번 살피기)
+  const ready = el('div', 'org-roles wg-pieces');
+  sec.appendChild(ready);
+  const drawReady = () => {
+    void window.rano
+      .automationPresets()
+      .then((items) => {
+        ready.replaceChildren();
+        for (const p of Array.isArray(items) ? items : []) {
+          if (p.added) continue; // 이미 넣은 것은 아래 목록에 보인다
+          const card = el('article', 'org-role wg-piece');
+          const top = el('div', 'org-card-top');
+          top.appendChild(el('h4', 'wg-piece-name', p.title));
+          top.appendChild(el('span', 'kind', '준비된 것'));
+          card.appendChild(top);
+          card.appendChild(el('p', 'org-role-meta', `언제: ${p.when}`));
+          card.appendChild(el('p', 'org-role-meta', p.about));
+          card.appendChild(el('p', 'wg-note', '라노가 저절로 일하는 만큼 사용량이 들어요. 넣은 뒤 끄거나 지울 수 있어요.'));
+          const go = button('넣기', 'btn btn-small btn-confirm');
+          go.addEventListener('click', async () => {
+            if (go.disabled) return;
+            go.disabled = true;
+            const r = await window.rano.automationInstallPreset(p.key).catch(() => FAILED);
+            notice.show(r.message, r.ok);
+            refresh();
+          });
+          const acts = el('div', 'org-row');
+          acts.appendChild(go);
+          card.appendChild(acts);
+          ready.appendChild(card);
+        }
+      })
+      .catch(() => ready.replaceChildren());
+  };
+
   const list = el('div', 'org-roles wg-pieces');
   list.appendChild(el('p', 'board-note', '때맞춰 하는 일을 불러오는 중이에요…'));
   sec.appendChild(list);
@@ -131,6 +166,7 @@ export function autosSection(notice: Notice): HTMLElement {
     for (const v of items) list.appendChild(autoRow(v, notice, refresh));
   };
   const refresh = () => {
+    drawReady();
     void window.rano
       .automationsList()
       .then((items) => draw(Array.isArray(items) ? items : []))
@@ -138,7 +174,10 @@ export function autosSection(notice: Notice): HTMLElement {
   };
   // 화면에서 사라진 목록은 더 그리지 않는다
   const mine = (items: AutomationView[]) => {
-    if (sec.isConnected) draw(items);
+    if (sec.isConnected) {
+      draw(items);
+      drawReady();
+    }
     else if (liveAutos === mine) liveAutos = null;
   };
   liveAutos = mine;

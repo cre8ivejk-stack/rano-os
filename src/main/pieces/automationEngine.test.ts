@@ -387,3 +387,40 @@ test('라노 도구: 구성안 카드만 만들고, 켜 둔 자동 일을 글로
 
   assert.equal(textOf(await tools[1].handler({}, {})), '켜 둔 자동 일이 없어요');
 });
+
+test('준비된 자동 일: 단추로 넣으면 하루 세 번 시각마다 한 번씩 라노에게 말한다 (0.9.27)', async () => {
+  const m = make(undefined, {}, { now: at(10, 0) });
+  assert.equal(m.engine.presets().length, 2);
+  const r = m.engine.installPreset('watch');
+  assert.equal(r.ok, true, r.message);
+  assert.equal(m.engine.installPreset('watch').ok, false, '같은 것을 두 번 넣지 않는다');
+  assert.equal(m.engine.presets().find((p) => p.key === 'watch')?.added, true);
+  m.engine.tick();
+  assert.equal(m.told.length, 0, '첫 시각 전');
+  m.clock.now = at(11, 0);
+  m.engine.tick();
+  m.engine.tick();
+  await wait();
+  assert.equal(m.told.length, 1, '11시 몫 한 번');
+  m.clock.now = at(13, 59);
+  m.engine.tick();
+  assert.equal(m.told.length, 1);
+  m.clock.now = at(17, 30);
+  m.engine.tick();
+  await wait();
+  assert.equal(m.told.length, 2, '14시·17시가 함께 지났으면 가장 늦은 것 한 번만');
+  const again = m.again();
+  again.engine.tick();
+  assert.equal(again.told.length, 0, '앱을 다시 켜도 같은 시각 몫을 또 하지 않는다');
+  m.clock.now = at(11, 0, 6);
+  m.engine.tick();
+  await wait();
+  assert.equal(m.told.length, 3, '다음 날 다시');
+});
+
+test('준비된 자동 일: 시각이 지난 뒤에 넣으면 지나간 몫은 건너뛴다', () => {
+  const m = make(undefined, {}, { now: at(12, 0) });
+  assert.equal(m.engine.installPreset('brief').ok, true);
+  m.engine.tick();
+  assert.equal(m.told.length, 0);
+});

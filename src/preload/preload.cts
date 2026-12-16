@@ -419,6 +419,12 @@ const api: RanoApi = {
   automationSetOn(id: string, on: boolean): Promise<any> {
     return ipcRenderer.invoke('automations:set-on', String(id ?? ''), on === true);
   },
+  automationPresets(): Promise<any> {
+    return ipcRenderer.invoke('automations:presets');
+  },
+  automationInstallPreset(key: string): Promise<any> {
+    return ipcRenderer.invoke('automations:install-preset', String(key ?? ''));
+  },
   automationRemove(id: string): Promise<any> {
     return ipcRenderer.invoke('automations:remove', String(id ?? ''));
   },
