@@ -466,3 +466,28 @@ test('사용자가 직접 받아오기를 시킨 과제: 받아오기만 바로,
   const h = newGuard();
   assert.equal(await judge(h, 'Bash', bash('git pull --ff-only')), 'ask');
 });
+
+test('혼자 끝내기 과제(0.9.28): 승인 카드가 필요한 일은 카드 없이 막고, 묻지 않는 일은 그대로 한다', async () => {
+  const g = new LeaderGuard({ config, mission, log: () => {} });
+  g.setTask({ id: 'a1', title: '새 메일 살피기' });
+  g.markAlone('a1');
+  assert.equal(g.isAlone(), true);
+  assert.equal(g.isSolo(), true, '빠른 모드로 시작');
+  const r = await (g.canUseTool as CanUseTool)('Bash', bash(`rm -rf ${path.join(TARGET, 'keep')}`), { signal: new AbortController().signal, suggestions: [], toolUseID: 'x' } as never);
+  assert.equal(r?.behavior, 'deny');
+  assert.match(String((r as { message?: string }).message), /혼자 끝내는 과제라 승인 카드를 올릴 수 없어요/);
+  assert.equal(await judge(g, 'Bash', bash('ls')), 'allow');
+  // 다른 과제는 평소대로 승인함으로
+  const h = newGuard();
+  assert.equal(h.isAlone(), false);
+  assert.equal(await judge(h, 'Bash', bash(`rm -rf ${path.join(TARGET, 'keep')}`)), 'ask');
+});
+
+test('혼자 끝내기 과제 글: 앱이 붙인 표시로 알아보고 제목에는 표시가 남지 않는다', async () => {
+  const t = await import('./taskText.js');
+  const text = t.aloneTaskText('새 메일 살피기를 해 주세요. 지난번 뒤로 온 메일을 봐요.');
+  assert.equal(t.isAloneTask(text), true);
+  assert.equal(t.isAloneTask('새 메일 살피기'), false);
+  assert.equal(t.taskTitle(text).includes('혼자 끝내기'), false);
+  assert.match(t.taskTitle(text), /새 메일 살피기/);
+});

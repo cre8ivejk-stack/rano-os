@@ -20,6 +20,7 @@ import { MissionTracker } from './mission/tracker.js';
 import { MissionLeaderPool } from './mission/leaderPool.js';
 import { MissionLeader } from './mission/leaderSession.js';
 import { MissionDispatcher } from './mission/dispatcher.js';
+import { aloneTaskText } from './mission/taskText.js';
 import { createMissionMcpServer } from './mission/missionTools.js';
 import { describePendingCards, readTaskFile } from './mission/ranoPeek.js';
 import { ApprovalQueue } from './approvals/approvalQueue.js';
@@ -730,6 +731,16 @@ async function boot() {
   ipcMain.handle('widgets:set-on', (_e, id: unknown, on: unknown) => widgetStore.setOn(String(id ?? ''), on === true));
   ipcMain.handle('widgets:remove', (_e, id: unknown) => widgetStore.remove(String(id ?? '')));
   ipcMain.handle('widgets:press', async (_e, id: unknown) => {
+    // 혼자 끝내기 단추(0.9.28): 정해 둔 미션 리더에게 바로 맡긴다. 그 과제는 승인 카드 없이 혼자 끝낸다
+    const alone = widgetStore.alone(String(id ?? ''));
+    if (alone) {
+      try {
+        await dispatcher.userSend(alone.missionId, aloneTaskText(alone.say));
+        return { ok: true, message: '리더에게 바로 맡겼어요. 승인 카드 없이 혼자 끝내요' };
+      } catch (e) {
+        return { ok: false, message: e instanceof Error && e.message ? e.message : '지금은 맡기지 못했어요' };
+      }
+    }
     const say = widgetStore.say(String(id ?? ''));
     if (!say) return { ok: false, message: '이 칸에는 보낼 말이 없어요' };
     await rano.send(say, []);

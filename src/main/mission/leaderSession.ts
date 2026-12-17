@@ -25,7 +25,7 @@ import { appendJsonl, buildSdkEnv, friendlyError, looksLikeMissingSession } from
 import { LeaderGuard, MORE_REVIEW_RE, SUBAGENT_TOOL } from './leaderPermissions.js';
 import { missionTmpDir } from './missionTmp.js';
 import { behindNotes } from './gitBehind.js';
-import { interruptedReport, taskTitle, todayLine } from './taskText.js';
+import { interruptedReport, isAloneTask, taskTitle, todayLine } from './taskText.js';
 import { PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { createLeaderMcpServer, describePastReports } from './leaderTools.js';
 import { buildLeaderMaterial, buildLeaderSystemPrompt, CODE_MAP_FILE, codeMapText, HANDOFF_FILE, readLeaderContext } from './leaderPrompt.js';
@@ -329,6 +329,7 @@ export class MissionLeader implements MissionLeaderApi {
     this.reviewSeq = { tick: 0, lastWork: 0, lastReview: 0 };
     this.leaderEdits = [];
     this.guard.setTask({ id: mt.id, title: mt.title, planFirst: !!task.planFirst, preSync: !!task.preSync, moreReview: MORE_REVIEW_RE.test(task.text) });
+    if (isAloneTask(task.text)) this.guard.markAlone(mt.id); // 혼자 끝내기: 빠른 모드로 시작하고 승인 카드를 만들지 않는다
     // 이 과제의 시안 폴더: 작업 리포 밖이라 승인 없이 쓸 수 있다
     const drafts = this.guard.draftsDir(mt.id);
     if (drafts) await mkdir(drafts, { recursive: true }).catch(() => undefined);

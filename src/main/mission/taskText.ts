@@ -22,8 +22,22 @@ export function todayLine(now: Date = new Date()): string {
   return `[앱 안내] 지금은 ${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}(${DAYS[now.getDay()]}) ${p(now.getHours())}:${p(now.getMinutes())}이에요. 이번 주는 ${md(mon)}(월)~${md(plus(6))}(일), 평일은 ${md(plus(4))}(금)까지예요. 다음 주는 ${md(plus(7))}(월)~${md(plus(13))}(일)이에요.`;
 }
 
+/** 혼자 끝내기 과제 표시(0.9.28): 사용자가 단추를 눌러 놓고 자리를 비우는 과제. 앱이 과제 글 맨 앞에 붙인다 */
+export const ALONE_TAG = '[혼자 끝내기]';
+export const ALONE_NOTE =
+  '[앱 안내] 사용자가 눌러 놓고 자리를 비운 과제예요. 빠른 모드로 리더가 혼자 끝까지 해요(팀 구성안·팀원 없음). 이 과제에서는 승인 카드를 올릴 수 없어요: 카드가 필요한 일은 앱이 바로 막으니 하지 말고 보고의 "승인이 필요한 일"에 적어요. 막히면 기다리지 말고 그 사실을 보고하고 끝내요.';
+/** 과제 글이 혼자 끝내기 표시로 시작하는지 */
+export function isAloneTask(text: string): boolean {
+  return String(text ?? '').trimStart().startsWith(ALONE_TAG);
+}
+/** 단추가 보낸 말을 혼자 끝내기 과제 글로 */
+export function aloneTaskText(say: string): string {
+  return `${ALONE_TAG} ${String(say ?? '').trim()}\n\n${ALONE_NOTE}`;
+}
+
 export function taskTitle(text: string, max = 44): string {
   let t = String(text ?? '').replace(/\r/g, '').trim();
+  if (t.startsWith(ALONE_TAG)) t = t.slice(ALONE_TAG.length).trim(); // 앱이 붙인 혼자 끝내기 표시는 제목에 넣지 않는다
   // 라노가 맡길 때 붙인 제목 표시([제목: …])가 있으면 그대로 쓴다 (0.9.19)
   const named = TITLE_TAG.exec(t);
   if (named) {

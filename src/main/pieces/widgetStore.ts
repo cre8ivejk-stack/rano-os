@@ -162,6 +162,13 @@ export class WidgetStore {
     return { ok: true, message: '칸을 지웠어요.' };
   }
 
+  /** 켜 둔 조각의 혼자 끝내기 단추: 맡길 미션과 보낼 말. 그런 단추가 아니면 null */
+  alone(id: string): { missionId: string; say: string } | null {
+    const spec = this.read(id);
+    const b = spec && spec.on ? spec.button : undefined;
+    return b && b.alone === true && b.missionId ? { missionId: b.missionId, say: b.say } : null;
+  }
+
   /** 켜 둔 조각의 단추가 보낼 말. 꺼 둔 조각이거나 단추가 없으면 null */
   say(id: string): string | null {
     const spec = this.read(id);

@@ -166,6 +166,13 @@ function cleanBody(input: unknown, missionIds: string[] | null): { ok: true; bod
     if (label.length > MAX_LABEL) return fail(`단추 이름은 ${MAX_LABEL}자까지 쓸 수 있어요.`);
     if (say.length > MAX_SAY) return fail(`단추가 보낼 말은 ${MAX_SAY}자까지 쓸 수 있어요.`);
     body.button = { label, say };
+    // 혼자 끝내기 단추(0.9.28): 라노를 거치지 않고 정해 둔 미션 리더에게 바로 맡기고, 그 과제는 승인 카드 없이 혼자 끝낸다
+    if (b.alone === true) {
+      const mid = oneLine(b.missionId);
+      if (!mid) return fail('혼자 끝내기 단추에는 맡길 미션(missionId)을 적어 주세요.');
+      if (missionIds && !missionIds.includes(mid)) return fail(`'${mid.slice(0, 40)}' 미션을 찾지 못했어요.`);
+      body.button = { label, say, alone: true, missionId: mid };
+    }
   }
   return { ok: true, body };
 }
@@ -305,7 +312,9 @@ function baseView(spec: WidgetSpec, missionName: (id: string) => string): Widget
     part: spec?.part === 'count' || spec?.part === 'list' || spec?.part === 'text' ? spec.part : 'text',
     on: spec?.on !== false,
     reads,
-    ...(spec?.button && typeof spec.button.label === 'string' && typeof spec.button.say === 'string' ? { button: { label: spec.button.label, say: spec.button.say } } : {}),
+    ...(spec?.button && typeof spec.button.label === 'string' && typeof spec.button.say === 'string'
+      ? { button: { label: spec.button.label, say: spec.button.say, ...(spec.button.alone && spec.button.missionId ? { alone: true, missionId: spec.button.missionId } : {}) } }
+      : {}),
   };
 }
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { LEADER_MCP_NAME, MEMBER_MODEL_LABEL, type MemberModel, type ApprovalQueueApi, type BundleFile, type DecisionItem, type MissionConfig, type MissionTrackerApi, type TaskOutput } from '../../shared/types.js';
-import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RUN_PLAN_KINDS, redactCommand, maskLineSoft, type CommandGrant, type LeaderGuard } from './leaderPermissions.js';
+import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RUN_PLAN_KINDS, MSG_ALONE, redactCommand, maskLineSoft, type CommandGrant, type LeaderGuard } from './leaderPermissions.js';
 import { checkPreviewFile, PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { englishFields, koreanRetryMessage } from './koreanCheck.js';
 
@@ -202,6 +202,7 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
     },
     async (args, extra) => {
       const task = guard.currentTask();
+      if (task && guard.isAlone(task.id)) return text(MSG_ALONE, true);
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
       {
@@ -439,6 +440,7 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
     },
     async (args, extra) => {
       const task = guard.currentTask();
+      if (task && guard.isAlone(task.id)) return text(MSG_ALONE, true);
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
       if (guard.planBlocked()) return text('"기획 먼저" 과제라 안을 고르기 전에는 작업 폴더를 고칠 수 없어요.', true);
@@ -590,6 +592,7 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
     },
     async (args, extra) => {
       const task = guard.currentTask();
+      if (task && guard.isAlone(task.id)) return text(MSG_ALONE, true);
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
       {
@@ -724,6 +727,7 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
     },
     async (args, extra) => {
       const task = guard.currentTask();
+      if (task && guard.isAlone(task.id)) return text(MSG_ALONE, true);
       if (!deps.approvals) return text('지금은 승인함이 연결되지 않았어요. 보고에 "승인이 필요한 일"로 적어 주세요.', true);
       if (!task) return text('진행 중인 과제가 없어 승인을 올릴 수 없어요.', true);
       {

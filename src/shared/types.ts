@@ -357,7 +357,7 @@ export interface WidgetSpec {
   days?: number; // 최근 며칠 것만 (1~90)
   limit?: number; // 목록 줄 수 (1~10, 기본 5)
   text?: string; // part 가 text 일 때 본문 (400자)
-  button?: { label: string; say: string }; // 누르면 라노에게 보내는 정해진 말 (label 20자, say 200자)
+  button?: { label: string; say: string; alone?: boolean; missionId?: string }; // 누르면 라노에게 보내는 정해진 말 (label 20자, say 200자)
   on: boolean; // 화면에 보일지
   createdAt: string;
 }
@@ -372,7 +372,7 @@ export interface WidgetView {
   rows?: { text: string; sub?: string }[];
   more?: number; // 목록에 다 못 보인 줄 수
   text?: string;
-  button?: { label: string; say: string };
+  button?: { label: string; say: string; alone?: boolean; missionId?: string };
   note?: string; // 자료를 못 읽었을 때 쉬운 안내
 }
 /** 라노가 만든 화면 조각 구성안 (대화 카드). 넣기 전에는 아무것도 저장하지 않는다 */

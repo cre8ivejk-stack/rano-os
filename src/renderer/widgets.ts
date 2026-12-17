@@ -53,7 +53,7 @@ export function widgetCard(v: WidgetView, opts?: { onPress?: (id: string) => voi
       b.disabled = true;
       b.title = '미리 보기라 눌리지 않아요';
     } else {
-      b.title = `라노에게 이 말을 보내요: “${v.button.say}”`;
+      b.title = v.button.alone ? `리더에게 바로 맡겨요(승인 카드 없이 혼자 끝내요): “${v.button.say}”` : `라노에게 이 말을 보내요: “${v.button.say}”`;
       b.addEventListener('click', async () => {
         if (b.disabled) return;
         b.disabled = true;

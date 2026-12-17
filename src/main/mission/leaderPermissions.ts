@@ -260,6 +260,8 @@ const MSG_TEAM = '먼저 request_approval 도구로 팀 구성안(누구에게 �
 const MSG_PLAN = '이 과제는 기획 먼저예요. 안 2~3개와 권장안을 request_approval(kind: decision, planGate: true)로 올려 사용자가 고른 뒤에 작업 폴더를 고칠 수 있어요. 시안은 시안 폴더에 만들어 주세요.';
 const MSG_REFS = '참고 폴더는 읽기만 할 수 있어요. 바꿀 내용은 보고에 적어 주세요.';
 const MSG_UNKNOWN = '이 도구는 이 미션에서 쓸 수 없어요.';
+export const MSG_ALONE =
+  '이 과제는 사용자가 자리를 비운 사이 혼자 끝내는 과제라 승인 카드를 올릴 수 없어요. 이 일은 하지 말고, 묻지 않고 되는 다른 방법이 있으면 그렇게 하고, 없으면 보고의 "승인이 필요한 일"에 적어 주세요.';
 const MSG_READ_TASK =
   '이 과제는 "읽고 정리만" 하기로 하고 시작했어요. 작업 폴더를 바꾸거나 지우거나 커밋하는 일은 할 수 없어요. 꼭 필요하면 리더가 팀 구성안을 readOnly 없이 다시 올려 승인받아야 해요.';
 
@@ -2035,6 +2037,7 @@ export class LeaderGuard {
   private readonly taskModels = new Map<string, Record<string, MemberModel>>(); // 과제 → 역할별로 승인된 모델
   private readonly commandGrants = new Map<string, CommandGrant[]>(); // 과제 → 실행 목록 승인
   private readonly soloTasks = new Set<string>(); // 빠른 모드(리더 혼자) 과제
+  private readonly aloneTasks = new Set<string>(); // 혼자 끝내기 과제(승인 카드 없음)
   private readonly readQueryGrants = new Map<string, Set<string>>(); // 과제 → 사용자가 한 번 승인한 "운영 앱 안 읽기 전용 조회"(도구:앱). 같은 꼴은 다시 묻지 않는다 (0.9.22)
   private readonly readQueryFiles = new Map<string, Record<string, boolean>>(); // 과제:도구:앱 → 읽기 조회 꼴로 확인된 서버 안 임시 스크립트
   private readonly netGrants = new Map<string, Set<string>>(); // 과제 → 사용자가 승인한 사이트(호스트). 믿는 미션에서 같은 사이트 읽기는 다시 묻지 않는다
@@ -2175,6 +2178,17 @@ export class LeaderGuard {
     });
     if (candidates.some((c) => roots.includes(c))) return '작업 폴더 전체는 미리 승인할 수 없어요';
     return null;
+  }
+
+  /** 혼자 끝내기(0.9.28): 사용자가 자리를 비운 과제. 승인 카드를 만들지 않고, 카드가 필요한 일은 막는다(빠른 모드로 시작) */
+  markAlone(taskId: string) {
+    this.aloneTasks.add(taskId);
+    this.soloTasks.add(taskId);
+  }
+
+  isAlone(taskId?: string): boolean {
+    const id = taskId ?? this.task?.id;
+    return !!id && this.aloneTasks.has(id);
   }
 
   /** 빠른 모드: 리더가 팀 없이 혼자 하는 과제 */
@@ -2581,6 +2595,11 @@ export class LeaderGuard {
       ? { command: commandForLog(typeof input.command === 'string' ? input.command : ''), ...(ask.logTarget ? { target: ask.logTarget } : {}) }
       : undefined;
     const rec = (decision: 'allow' | 'deny', reason: string) => this.record(whoInfo.logName, toolName, decision, reason, extra);
+    // 혼자 끝내기 과제: 사용자가 자리에 없으니 카드를 만들지 않고 막는다(기다리며 서 있지 않게)
+    if (this.isAlone()) {
+      rec('deny', `혼자 끝내기 과제에서 승인 필요: ${ask.title}`);
+      return { behavior: 'deny', message: `${MSG_ALONE} (막힌 일: ${clip(redactCommand(ask.title), 120)})` };
+    }
     if (!approvals) {
       rec('deny', '승인함이 연결되지 않음');
       return { behavior: 'deny', message: '지금은 승인함이 연결되지 않아 이 일을 할 수 없어요. 보고에 "승인이 필요한 일"로 적어 주세요.' };

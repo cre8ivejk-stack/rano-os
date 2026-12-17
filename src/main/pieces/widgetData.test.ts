@@ -285,3 +285,18 @@ test('글로 풀기: 켜 둔 칸만, 없으면 안내', () => {
   assert.equal(viewAsText([views[3]]), '켜 둔 맞춤 칸이 없어요');
   assert.doesNotThrow(() => viewAsText(null as unknown as WidgetView[]));
 });
+
+test('혼자 끝내기 단추(0.9.28): 맡길 미션이 있어야 하고, 저장한 뒤에도 그대로 읽힌다', async () => {
+  const m = await import('./widgetData.js');
+  const base = { title: '새 일 보기', part: 'text', text: '눌러 두세요', button: { label: '보기', say: '살펴 주세요', alone: true, missionId: 'alpha' } };
+  const r = m.normalizeSpec(base, ['alpha'], new Date());
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.deepEqual(r.spec.button, { label: '보기', say: '살펴 주세요', alone: true, missionId: 'alpha' });
+  assert.equal(m.normalizeSpec({ ...base, button: { ...base.button, missionId: 'nope' } }, ['alpha'], new Date()).ok, false);
+  assert.equal(m.normalizeSpec({ ...base, button: { label: '보기', say: '살펴 주세요', alone: true } }, ['alpha'], new Date()).ok, false);
+  const back = m.reviveSpec(JSON.parse(JSON.stringify(r.spec)));
+  assert.ok(back.ok && back.spec.button?.alone === true);
+  const plain = m.normalizeSpec({ ...base, button: { label: '보기', say: '살펴 주세요' } }, ['alpha'], new Date());
+  assert.ok(plain.ok && plain.spec.button?.alone === undefined);
+});
