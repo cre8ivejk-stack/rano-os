@@ -1,5 +1,5 @@
 // 앱 본체: 창을 띄우고, 화면 ↔ 라노 세션 ↔ 미션 리포 리더 사이를 잇는다.
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mb, scanTmp } from './admin/tmpCleanup.js';
@@ -45,6 +45,7 @@ import { createSetup } from './setup.js';
 import { imageAIFrom } from './gemini/geminiRules.js';
 import { setImageMaker } from './gemini/imageMaker.js';
 import { geminiLogin, geminiLogout, geminiStatus, makeImageWithGemini } from './gemini/geminiWindow.js';
+import { ExtBridge, extPathsFrom, extensionPrepared, pickImageMaker, prepareExtension } from './gemini/extensionBridge.js';
 import { createAuth } from './engine/auth.js';
 import { checkForUpdate, repoSlug } from './engine/update.js';
 import { findLocalBuild, readBundleInfo, runningBundle, SWAP_SCRIPT } from './engine/localBuild.js';
@@ -831,7 +832,22 @@ async function boot() {
   ipcMain.handle(IPC.settingsSaveZones, (_e, z: any) => setup.saveZones({ work: String(z?.work ?? ''), personal: String(z?.personal ?? '') }).catch(() => ({ ok: false, message: '저장하지 못했어요', needsRestart: false })));
   ipcMain.handle(IPC.settingsSaveModels, (_e, m: any) => setup.saveModels({ rano: m?.rano, repoLeader: m?.repoLeader, image: m?.image }).catch(() => ({ ok: false, message: '저장하지 못했어요' })));
   // Gemini 구독 계정 창 (0.9.29): 로그인 상태·로그인·로그아웃. 그림 만들기는 리더 도구 make_image 가 setImageMaker 자리로 부른다
-  setImageMaker(makeImageWithGemini);
+  // D안(2026-12-18): 평소 크롬의 라노 확장이 연결돼 있으면 그쪽으로, 아니면 예전 라노 전용 크롬으로 만든다
+  const extPaths = { appExtDir: path.join(app.getAppPath(), 'chrome-extension'), dataDir: app.getPath('userData'), exe: app.getPath('exe'), home: app.getPath('home') };
+  const extBridge = new ExtBridge(extPathsFrom(extPaths).sock);
+  extBridge.start().catch(() => undefined);
+  if (extensionPrepared(extPaths)) void prepareExtension(extPaths); // 새 판의 중계 프로그램으로 맞추기
+  app.on('before-quit', () => void extBridge.stop());
+  setImageMaker(pickImageMaker(extBridge, makeImageWithGemini));
+  ipcMain.handle(IPC.geminiExtStatus, () => ({ ...extBridge.status(), prepared: extensionPrepared(extPaths), folder: extPathsFrom(extPaths).extDir }));
+  ipcMain.handle(IPC.geminiExtSetup, async () => {
+    const r = await prepareExtension(extPaths);
+    if (r.ok && r.folder) {
+      clipboard.writeText(r.folder);
+      shell.showItemInFolder(r.folder);
+    }
+    return r;
+  });
   ipcMain.handle(IPC.geminiStatus, () => geminiStatus());
   ipcMain.handle(IPC.geminiLogin, () => geminiLogin().catch(() => ({ ok: false, loggedIn: false, message: '로그인 창을 열지 못했어요' })));
   ipcMain.handle(IPC.geminiLogout, () => geminiLogout());

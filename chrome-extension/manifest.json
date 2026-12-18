@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "라노 OS — Gemini 연결",
+  "version": "1.0.0",
+  "description": "라노 OS 의 리더·팀원이 그림이 필요할 때, 이 크롬에 이미 로그인된 Gemini 탭에서 그림을 만들어 라노 OS 로 받아 갑니다.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtdnVIX5ZEuQ4AKX00n/BDVin4pj/WAlRzqw/tAWXvICHt7gqKFbfAiKZORrR4dKY7pSHTwXQDwkOIdbEXCbavSqwzDHMaI+rjJIG1q5qMh7FQdjDKc2egWL+MTAspdt6rj/W8pRh9Rf4DRdvPyswH81eEP2O1JapUXFwbtsfuTq3oiLNIKs9kEladxs3eiQahZdnhwjGcTt6tbrCPDViU6EGsN7qUXTh54Ct831QE4dJlcnI2FSt7WKanXW8blkhOwcddR6ilW3ZgKJNZhU9MS8SmtFnSWYz6qtnQRpgSOeCN2Vl8TWqIJ4q2ZVe5HUR7qbT84814iifNzity3u8LQIDAQAB",
+  "minimum_chrome_version": "116",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["nativeMessaging", "scripting", "alarms"],
+  "host_permissions": ["https://gemini.google.com/*", "https://*.googleusercontent.com/*"]
+}

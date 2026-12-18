@@ -75,6 +75,8 @@ const CH_SET_MODELS = 'settings:save-models';
 const CH_GEMINI_STATUS = 'gemini:status';
 const CH_GEMINI_LOGIN = 'gemini:login';
 const CH_GEMINI_LOGOUT = 'gemini:logout';
+const CH_GEMINI_EXT_STATUS = 'gemini:ext-status';
+const CH_GEMINI_EXT_SETUP = 'gemini:ext-setup';
 const CH_OPEN_DATA = 'settings:open-data-folder';
 const CH_AUTH = {
   status: 'auth:status',
@@ -304,6 +306,12 @@ const api: RanoApi = {
   },
   geminiLogout(): Promise<{ ok: boolean; message: string }> {
     return ipcRenderer.invoke(CH_GEMINI_LOGOUT);
+  },
+  geminiExtStatus(): Promise<{ connected: boolean; version: string | null; prepared: boolean; folder: string }> {
+    return ipcRenderer.invoke(CH_GEMINI_EXT_STATUS);
+  },
+  geminiExtSetup(): Promise<{ ok: boolean; message: string; folder?: string }> {
+    return ipcRenderer.invoke(CH_GEMINI_EXT_SETUP);
   },
   async openDataFolder(): Promise<void> {
     await ipcRenderer.invoke(CH_OPEN_DATA);

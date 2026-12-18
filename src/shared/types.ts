@@ -554,6 +554,8 @@ export const IPC = {
   geminiStatus: 'gemini:status', // invoke → { loggedIn } 앱 안 Gemini 창 로그인 상태 (0.9.29)
   geminiLogin: 'gemini:login', // invoke → { ok, loggedIn, message } 로그인 창을 띄우고 닫히면 상태를 돌려준다
   geminiLogout: 'gemini:logout', // invoke → { ok, message } Gemini 창 저장 공간 비우기
+  geminiExtStatus: 'gemini:ext-status', // invoke → GeminiExtStatus 평소 크롬의 라노 확장 연결 상태 (D안)
+  geminiExtSetup: 'gemini:ext-setup', // invoke → { ok, message, folder? } 확장 파일·중계 프로그램·크롬 안내 파일 준비, 폴더 경로 복사·Finder 열기
   openDataFolder: 'settings:open-data-folder', // Finder 로 데이터 폴더 열기
   authStatus: 'auth:status',
   authStartLogin: 'auth:start-login', // invoke(kind) → { ok, url? } 로그인 페이지를 브라우저로 연다
@@ -631,6 +633,8 @@ export interface RanoApi {
   geminiStatus(): Promise<{ loggedIn: boolean }>;
   geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
   geminiLogout(): Promise<{ ok: boolean; message: string }>;
+  geminiExtStatus(): Promise<{ connected: boolean; version: string | null; prepared: boolean; folder: string }>;
+  geminiExtSetup(): Promise<{ ok: boolean; message: string; folder?: string }>;
   openDataFolder(): Promise<void>;
   updateCheck(): Promise<UpdateInfo>;
   openReleasePage(url: string): Promise<void>;

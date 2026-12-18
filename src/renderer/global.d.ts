@@ -566,6 +566,8 @@ interface RanoApi {
   geminiStatus(): Promise<{ loggedIn: boolean }>;
   geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
   geminiLogout(): Promise<{ ok: boolean; message: string }>;
+  geminiExtStatus(): Promise<{ connected: boolean; version: string | null; prepared: boolean; folder: string }>;
+  geminiExtSetup(): Promise<{ ok: boolean; message: string; folder?: string }>;
   openDataFolder(): Promise<void>;
   updateCheck(): Promise<UpdateInfo>;
   openReleasePage(url: string): Promise<void>;
