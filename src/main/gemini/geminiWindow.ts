@@ -1,18 +1,30 @@
-// 앱 안 'Gemini 창' (0.9.29): 구독 중인 구글 계정으로 한 번 로그인해 두고, 리더·팀원이 그림을 부탁하면 앱이 그 창에 요청 글을 넣어 그림을 받아 온다.
-// - 로그인 정보는 이 창 전용 저장 공간(GEMINI_PARTITION)에만 남는다. 리더·팀원은 쿠키·창 내용을 볼 수 없고, 앱이 돌려주는 그림 파일만 받는다.
-// - 창은 구글 주소만 열고(geminiNavAllowed), 새 창·내려받기·카메라 같은 권한 요청은 모두 막는다.
-// - 구글이 화면을 바꿔 자동 조작이 안 되면 창을 앞으로 띄워 사용자가 직접 만들게 하고, 새 그림이 나오면 그것을 가져간다.
-import { BrowserWindow, session, type Session } from 'electron';
+// Gemini 창 (0.9.30, 사용자 결정 B안): 맥에 깔린 진짜 구글 크롬을 '라노 전용 프로필'로 띄워 쓴다.
+// 0.9.29의 앱 안 창(Electron)은 구글이 "안전하지 않은 브라우저"로 보고 로그인을 막아서 바꿨다.
+// - 로그인: 조종 없이 크롬만 띄운다. 사용자가 구독 중인 구글 계정으로 로그인하고 크롬을 끝내면(⌘Q) 로그인 여부를 확인한다.
+// - 그림 만들기: 같은 프로필을 조종 도구(playwright-core, 포트 없이 pipe 로 연결)로 열고, 창을 내려 둔 채 Gemini 화면에 요청 글을 넣어 그림을 받아 온다.
+// - 프로필은 앱 데이터 폴더(~/Library/Application Support/<앱>/gemini-chrome)에만 있다. 평소 쓰는 크롬 프로필은 건드리지 않는다.
+//   리더·팀원은 이 폴더를 볼 수 없고(작업 구역 밖), 앱이 돌려주는 그림 파일만 받는다.
+// - 자동으로 안 되면 그 크롬 창을 앞으로 띄워 사용자가 직접 만들게 하고, 새 그림이 나오면 그것을 가져간다.
+import { app } from 'electron';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, promises as fs, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { BrowserContext, Page } from 'playwright-core';
 import {
+  CHROME_AUTO_ARGS,
+  CHROME_IGNORE_DEFAULT_ARGS,
   CLICK_SEND_JS,
   COLLECT_IMAGES_JS,
   FOCUS_EDITOR_JS,
-  GEMINI_PARTITION,
   GEMINI_URL,
   NEEDS_LOGIN_JS,
+  chromeCandidates,
+  chromeLoginArgs,
   fetchInPageJs,
   geminiNavAllowed,
   geminiRequestText,
+  loginStateFrom,
   looksLoggedIn,
   pickNewImage,
   sniffImageMime,
@@ -25,103 +37,158 @@ const MANUAL_WAIT_MS = 10 * 60_000; // 사용자가 창에서 직접 만들 때 
 const EDITOR_WAIT_MS = 30_000;
 const MAX_BYTES = 30 * 1024 * 1024;
 const LOGIN_MSG = 'Gemini 에 로그인되어 있지 않아요. 설정 › 모델 › Gemini 계정에서 [구글 계정으로 로그인]을 먼저 해 주세요.';
+const NO_CHROME_MSG = '이 맥에 구글 크롬이 없어요. 크롬을 설치한 뒤 다시 해 주세요(Gemini 는 라노 전용 크롬 창으로 써요).';
+const BUSY_MSG = '라노 전용 크롬 창이 열려 있어요. 그 크롬을 ⌘Q 로 끝낸 뒤 다시 해 주세요.';
 
-let prepared = false;
-function ses(): Session {
-  const s = session.fromPartition(GEMINI_PARTITION);
-  if (!prepared) {
-    prepared = true;
-    s.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-    s.setPermissionCheckHandler(() => false);
-    s.on('will-download', (e) => e.preventDefault());
-    // 구글 로그인은 내장 브라우저 표시(Electron/…, 앱 이름/…)가 있으면 막는 일이 많아, 이 창만 일반 크롬 표시로 둔다
-    s.setUserAgent(s.getUserAgent().replace(/\s(?!(?:Mozilla|AppleWebKit|Chrome|Safari)\/)[^\s()]+\/[\w.]+/g, ''));
-  }
-  return s;
+const profileDir = () => path.join(app.getPath('userData'), 'gemini-chrome');
+const stateFile = () => path.join(app.getPath('userData'), 'gemini-chrome-state.json');
+
+function chromePath(): string | null {
+  return chromeCandidates(os.homedir()).find((p) => existsSync(p)) ?? null;
 }
 
-function newWindow(show: boolean, title: string): BrowserWindow {
-  const win = new BrowserWindow({
-    show,
-    width: 1100,
-    height: 860,
-    title,
-    webPreferences: { partition: GEMINI_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
-  });
-  ses();
-  win.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 앱이 정한 안내 그대로
-  const wc = win.webContents;
-  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-  const stop = (e: { preventDefault: () => void }, url: string) => {
-    if (!geminiNavAllowed(url)) e.preventDefault();
-  };
-  wc.on('will-navigate', stop);
-  wc.on('will-redirect', stop);
-  return win;
+function readState(): boolean {
+  try {
+    return loginStateFrom(JSON.parse(readFileSync(stateFile(), 'utf8')));
+  } catch {
+    return false;
+  }
+}
+
+async function writeState(loggedIn: boolean): Promise<void> {
+  try {
+    await fs.mkdir(path.dirname(stateFile()), { recursive: true });
+    await fs.writeFile(stateFile(), JSON.stringify({ loggedIn, at: new Date().toISOString() }));
+  } catch {
+    /* 상태 기록 실패는 다음 확인 때 다시 정해진다 */
+  }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** 로그인 상태 */
-export async function geminiStatus(): Promise<{ loggedIn: boolean }> {
+let loginProc: ChildProcess | null = null;
+let autoOpen = false; // 조종 중인 크롬이 열려 있음(같은 프로필을 둘이 동시에 열 수 없다)
+
+/** 전용 프로필 크롬을 조종 통로로 연다. 창은 내려 둔다 */
+async function openAuto(exe: string): Promise<{ ctx: BrowserContext; page: Page }> {
+  const { chromium } = await import('playwright-core');
+  await fs.mkdir(profileDir(), { recursive: true });
+  const ctx = await chromium.launchPersistentContext(profileDir(), {
+    executablePath: exe,
+    headless: false,
+    viewport: null,
+    acceptDownloads: false,
+    args: [...CHROME_AUTO_ARGS],
+    ignoreDefaultArgs: [...CHROME_IGNORE_DEFAULT_ARGS],
+  });
+  // 새 창(팝업)은 바로 닫는다. 사용자가 직접 만들 때는 이 창 하나로 충분하다
+  const page = ctx.pages()[0] ?? (await ctx.newPage());
+  ctx.on('page', (p) => {
+    if (p !== page) p.close().catch(() => undefined);
+  });
+  await windowState(page, 'minimized');
+  return { ctx, page };
+}
+
+/** 크롬 창 내리기·띄우기 */
+async function windowState(page: Page, state: 'minimized' | 'normal'): Promise<void> {
   try {
-    const cookies = await ses().cookies.get({});
-    return { loggedIn: looksLoggedIn(cookies.filter((c) => /(^|\.)google\.com$/.test(String(c.domain ?? '').replace(/^\./, ''))).map((c) => c.name)) };
+    const cdp = await page.context().newCDPSession(page);
+    const { windowId } = (await cdp.send('Browser.getWindowForTarget')) as { windowId: number };
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: state } });
+    await cdp.detach().catch(() => undefined);
   } catch {
-    return { loggedIn: false };
+    /* 창 상태를 못 바꿔도 만들기는 이어 간다 */
   }
 }
 
-let loginWin: BrowserWindow | null = null;
-/** 로그인 창을 띄우고, 사용자가 창을 닫으면 로그인 상태를 돌려준다 */
-export function geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }> {
-  if (loginWin && !loginWin.isDestroyed()) {
-    loginWin.focus();
-    return Promise.resolve({ ok: true, loggedIn: false, message: '로그인 창이 이미 열려 있어요' });
+/** 전용 프로필의 구글 로그인 쿠키로 로그인 여부를 확인하고 기록한다 */
+async function checkLogin(exe: string): Promise<boolean> {
+  let ctx: BrowserContext | null = null;
+  autoOpen = true;
+  try {
+    ({ ctx } = await openAuto(exe));
+    const cookies = await ctx.cookies(['https://google.com', 'https://gemini.google.com', 'https://accounts.google.com']);
+    const ok = looksLoggedIn(cookies.map((c) => c.name));
+    await writeState(ok);
+    return ok;
+  } catch {
+    return readState();
+  } finally {
+    await ctx?.close().catch(() => undefined);
+    autoOpen = false;
   }
-  const win = newWindow(true, '라노 OS · Gemini 로그인 — 로그인이 끝나면 이 창을 닫아 주세요');
-  loginWin = win;
+}
+
+/** 로그인 상태(마지막으로 확인한 값) */
+export async function geminiStatus(): Promise<{ loggedIn: boolean }> {
+  return { loggedIn: readState() };
+}
+
+/** 로그인: 조종 없이 전용 프로필 크롬을 띄우고, 사용자가 크롬을 끝내면 로그인 여부를 돌려준다 */
+export function geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }> {
+  const exe = chromePath();
+  if (!exe) return Promise.resolve({ ok: false, loggedIn: readState(), message: NO_CHROME_MSG });
+  if (loginProc) return Promise.resolve({ ok: true, loggedIn: false, message: '로그인용 크롬이 이미 열려 있어요. 로그인한 뒤 크롬을 ⌘Q 로 끝내 주세요.' });
+  if (autoOpen) return Promise.resolve({ ok: false, loggedIn: readState(), message: '지금 그림을 만드는 중이에요. 끝난 뒤 다시 눌러 주세요.' });
   return new Promise((resolve) => {
-    win.on('closed', async () => {
-      loginWin = null;
-      const s = await geminiStatus();
-      resolve({ ok: true, loggedIn: s.loggedIn, message: s.loggedIn ? '로그인됐어요' : '아직 로그인되지 않았어요' });
-    });
-    win.loadURL(GEMINI_URL).catch(() => undefined);
+    let child: ChildProcess;
+    try {
+      child = spawn(exe, chromeLoginArgs(profileDir()), { stdio: 'ignore' });
+    } catch {
+      resolve({ ok: false, loggedIn: readState(), message: '크롬을 열지 못했어요' });
+      return;
+    }
+    loginProc = child;
+    const started = Date.now();
+    let done = false;
+    const finish = async (failed: boolean) => {
+      if (done) return;
+      done = true;
+      loginProc = null;
+      if (failed) return resolve({ ok: false, loggedIn: readState(), message: '크롬을 열지 못했어요' });
+      // 바로 끝났으면 같은 프로필 크롬이 이미 켜져 있어 그쪽 창으로 넘어간 것이다
+      if (Date.now() - started < 3000) return resolve({ ok: false, loggedIn: readState(), message: BUSY_MSG });
+      const ok = await checkLogin(exe);
+      resolve({ ok: true, loggedIn: ok, message: ok ? '로그인됐어요' : '아직 로그인되지 않았어요' });
+    };
+    child.once('error', () => void finish(true));
+    child.once('exit', () => void finish(false));
   });
 }
 
-/** 로그아웃: 이 창 전용 저장 공간을 비운다 */
+/** 로그아웃: 전용 프로필 폴더를 통째로 비운다 */
 export async function geminiLogout(): Promise<{ ok: boolean; message: string }> {
+  if (loginProc || autoOpen) return { ok: false, message: BUSY_MSG };
   try {
-    await ses().clearStorageData();
-    await ses().clearCache();
+    await fs.rm(profileDir(), { recursive: true, force: true });
+    await writeState(false);
     return { ok: true, message: '로그아웃했어요' };
   } catch {
     return { ok: false, message: '로그아웃하지 못했어요' };
   }
 }
 
-async function js<T>(win: BrowserWindow, code: string): Promise<T | null> {
-  if (win.isDestroyed()) return null;
+async function js<T>(page: Page, code: string): Promise<T | null> {
+  if (page.isClosed()) return null;
   try {
-    return (await win.webContents.executeJavaScript(code, true)) as T;
+    return (await page.evaluate(code)) as T;
   } catch {
     return null;
   }
 }
 
-async function images(win: BrowserWindow): Promise<PageImage[]> {
-  const list = await js<PageImage[]>(win, COLLECT_IMAGES_JS);
+async function images(page: Page): Promise<PageImage[]> {
+  const list = await js<PageImage[]>(page, COLLECT_IMAGES_JS);
   return Array.isArray(list) ? list : [];
 }
 
 /** 새 그림이 두 번 이어서 보이면(다 그려진 뒤) 돌려준다 */
-async function waitImage(win: BrowserWindow, before: string[], ms: number, signal?: AbortSignal): Promise<PageImage | null> {
+async function waitImage(page: Page, before: string[], ms: number, signal?: AbortSignal): Promise<PageImage | null> {
   const end = Date.now() + ms;
   let last = '';
-  while (Date.now() < end && !win.isDestroyed() && !signal?.aborted) {
-    const hit = pickNewImage(before, await images(win));
+  while (Date.now() < end && !page.isClosed() && !signal?.aborted) {
+    const hit = pickNewImage(before, await images(page));
     if (hit && hit.src === last) return hit;
     last = hit?.src ?? '';
     await sleep(2000);
@@ -129,15 +196,15 @@ async function waitImage(win: BrowserWindow, before: string[], ms: number, signa
   return null;
 }
 
-async function download(win: BrowserWindow, img: PageImage): Promise<ImageMakeResult> {
+async function download(page: Page, img: PageImage): Promise<ImageMakeResult> {
   let data: Uint8Array | null = null;
   if (/^(blob|data):/.test(img.src)) {
-    const r = await js<{ mime: string; b64: string }>(win, fetchInPageJs(img.src));
+    const r = await js<{ mime: string; b64: string }>(page, fetchInPageJs(img.src));
     if (r?.b64) data = Uint8Array.from(Buffer.from(r.b64, 'base64'));
-  } else if (geminiNavAllowed(img.src)) {
+  } else if (geminiNavAllowed(img.src) && !page.isClosed()) {
     try {
-      const res = await ses().fetch(img.src);
-      if (res.ok) data = new Uint8Array(await res.arrayBuffer());
+      const res = await page.context().request.get(img.src);
+      if (res.ok()) data = new Uint8Array(await res.body());
     } catch {
       data = null;
     }
@@ -150,55 +217,66 @@ async function download(win: BrowserWindow, img: PageImage): Promise<ImageMakeRe
 }
 
 async function makeOne(req: ImageMakeRequest): Promise<ImageMakeResult> {
-  if (!(await geminiStatus()).loggedIn) return { ok: false, needsLogin: true, message: LOGIN_MSG };
-  const win = newWindow(false, '라노 OS · Gemini (이미지 만들기 중)');
+  if (!readState()) return { ok: false, needsLogin: true, message: LOGIN_MSG };
+  const exe = chromePath();
+  if (!exe) return { ok: false, message: NO_CHROME_MSG };
+  if (loginProc) return { ok: false, message: BUSY_MSG };
+  let ctx: BrowserContext | null = null;
+  autoOpen = true;
   try {
-    req.onNote?.('Gemini 창에서 그림을 만드는 중이에요');
-    await win.loadURL(GEMINI_URL).catch(() => undefined);
+    req.onNote?.('라노 전용 크롬의 Gemini 에서 그림을 만드는 중이에요');
+    let page: Page;
+    try {
+      ({ ctx, page } = await openAuto(exe));
+    } catch {
+      return { ok: false, message: `라노 전용 크롬을 열지 못했어요. ${BUSY_MSG}` };
+    }
+    await page.goto(GEMINI_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
     // 입력 칸 기다리기
     let ready = false;
     const until = Date.now() + EDITOR_WAIT_MS;
-    while (Date.now() < until && !req.signal?.aborted && !win.isDestroyed()) {
-      if (await js<boolean>(win, NEEDS_LOGIN_JS)) return { ok: false, needsLogin: true, message: LOGIN_MSG };
-      if (await js<boolean>(win, FOCUS_EDITOR_JS)) {
+    while (Date.now() < until && !req.signal?.aborted && !page.isClosed()) {
+      if (await js<boolean>(page, NEEDS_LOGIN_JS)) {
+        await writeState(false);
+        return { ok: false, needsLogin: true, message: LOGIN_MSG };
+      }
+      if (await js<boolean>(page, FOCUS_EDITOR_JS)) {
         ready = true;
         break;
       }
       await sleep(1000);
     }
     if (req.signal?.aborted) return { ok: false, message: '과제가 멈춰 그림 만들기를 그만뒀어요' };
-    let before = (await images(win)).map((i) => i.src);
+    let before = (await images(page)).map((i) => i.src);
     let hit: PageImage | null = null;
     if (ready) {
-      await win.webContents.insertText(geminiRequestText(req.prompt));
+      await page.keyboard.insertText(geminiRequestText(req.prompt));
       await sleep(600);
-      if (!(await js<boolean>(win, CLICK_SEND_JS))) {
-        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
-        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
-      }
-      hit = await waitImage(win, before, AUTO_WAIT_MS, req.signal);
+      if (!(await js<boolean>(page, CLICK_SEND_JS))) await page.keyboard.press('Enter').catch(() => undefined);
+      hit = await waitImage(page, before, AUTO_WAIT_MS, req.signal);
     }
     let manual = false;
-    if (!hit && !req.signal?.aborted && !win.isDestroyed()) {
-      // 자동으로 안 되면 창을 띄워 사용자가 직접 만들게 한다. 새 그림이 나오면 그것을 가져간다
+    if (!hit && !req.signal?.aborted && !page.isClosed()) {
+      // 자동으로 안 되면 크롬 창을 띄워 사용자가 직접 만들게 한다. 새 그림이 나오면 그것을 가져간다
       manual = true;
-      before = (await images(win)).map((i) => i.src);
-      win.setTitle('라노 OS · Gemini — 자동으로 만들지 못했어요. 여기서 직접 그림을 만들면 앱이 가져가요(10분 안)');
-      win.show();
-      win.focus();
-      req.onNote?.(`Gemini 창에서 자동으로 만들지 못해 창을 띄웠어요. 창에 이 글을 넣어 그림을 만들어 주시면 앱이 가져가요: ${req.prompt.slice(0, 120)}`);
-      hit = await waitImage(win, before, MANUAL_WAIT_MS, req.signal);
+      before = (await images(page)).map((i) => i.src);
+      await windowState(page, 'normal');
+      await page.bringToFront().catch(() => undefined);
+      req.onNote?.(`Gemini 에서 자동으로 만들지 못해 라노 전용 크롬 창을 띄웠어요. 10분 안에 그 창에 이 글을 넣어 그림을 만들어 주시면 앱이 가져가요: ${req.prompt.slice(0, 120)}`);
+      hit = await waitImage(page, before, MANUAL_WAIT_MS, req.signal);
     }
     if (req.signal?.aborted) return { ok: false, message: '과제가 멈춰 그림 만들기를 그만뒀어요' };
     if (!hit) return { ok: false, message: manual ? 'Gemini 창에서 새 그림이 나오지 않았어요(시간 초과 또는 창 닫힘)' : 'Gemini 에서 그림이 나오지 않았어요' };
-    const r = await download(win, hit);
+    await writeState(true);
+    const r = await download(page, hit);
     return r.ok ? { ...r, manual } : r;
   } finally {
-    if (!win.isDestroyed()) win.destroy();
+    await ctx?.close().catch(() => undefined);
+    autoOpen = false;
   }
 }
 
-// 한 번에 하나씩(같은 계정 창을 여러 개 동시에 조작하지 않는다)
+// 한 번에 하나씩(같은 프로필을 여러 크롬이 동시에 열 수 없다)
 let chain: Promise<unknown> = Promise.resolve();
 export function makeImageWithGemini(req: ImageMakeRequest): Promise<ImageMakeResult> {
   const run = chain.then(

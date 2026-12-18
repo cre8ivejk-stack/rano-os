@@ -11,6 +11,7 @@ import { loadConfig } from '../config.js';
 import { createSetup } from '../setup.js';
 import { loadRoles } from '../mission/roles.js';
 import { MAKE_IMAGE_TOOL } from '../mission/leaderPermissions.js';
+import { CHROME_AUTO_ARGS, CHROME_IGNORE_DEFAULT_ARGS, chromeCandidates, chromeLoginArgs, loginStateFrom } from './geminiRules.js';
 import { cleanImagePrompt, extFromMime, geminiNavAllowed, imageAIFrom, imageFilePath, looksLoggedIn, pickNewImage, PROMPT_MAX, sniffImageMime } from './geminiRules.js';
 import { makeImageToFile, type ImageMaker } from './imageMaker.js';
 
@@ -56,6 +57,23 @@ test('Gemini 창이 열 수 있는 주소: https 구글 주소만', () => {
     assert.equal(geminiNavAllowed(ok), true, ok);
   for (const no of ['http://gemini.google.com/', 'https://google.com.evil.io/', 'https://evilgoogle.com/', 'file:///etc/passwd', 'javascript:alert(1)', 'https://example.com/'])
     assert.equal(geminiNavAllowed(no), false, no);
+});
+
+test('라노 전용 크롬(0.9.30): 로그인은 조종 없이, 그림 만들기는 자동 조종 표시를 빼고 같은 키체인으로', () => {
+  const prof = '/Users/x/Library/Application Support/라노 OS/gemini-chrome';
+  const login = chromeLoginArgs(prof);
+  assert.ok(login.includes(`--user-data-dir=${prof}`));
+  assert.equal(login[login.length - 1], 'https://gemini.google.com/app');
+  // 로그인 크롬에는 조종 통로·자동 조종 표시·가짜 키체인이 없어야 구글이 막지 않는다
+  assert.equal(login.some((a) => /remote-debugging|enable-automation|mock-keychain/.test(a)), false);
+  // 평소 크롬 프로필을 가리키지 않는다
+  assert.equal(login.some((a) => a.includes('Google/Chrome')), false);
+  assert.ok(CHROME_AUTO_ARGS.includes('--disable-blink-features=AutomationControlled'));
+  assert.equal(CHROME_AUTO_ARGS.some((a) => /remote-debugging-port/.test(a)), false); // 포트를 열지 않는다(pipe)
+  assert.deepEqual([...CHROME_IGNORE_DEFAULT_ARGS].sort(), ['--enable-automation', '--use-mock-keychain']);
+  assert.deepEqual(chromeCandidates('/Users/x'), ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Users/x/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']);
+  assert.equal(loginStateFrom({ loggedIn: true }), true);
+  for (const no of [null, {}, { loggedIn: 'true' }, 'x', []]) assert.equal(loginStateFrom(no), false);
 });
 
 test('로그인 판단과 새 그림 고르기', () => {

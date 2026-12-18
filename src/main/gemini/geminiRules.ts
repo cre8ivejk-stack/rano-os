@@ -1,4 +1,4 @@
-// Gemini 이미지 만들기 (0.9.29): 구독 중인 구글 계정으로 로그인한 앱 안 'Gemini 창'에서 그림을 만든다(사용량 요금 없음).
+// Gemini 이미지 만들기 (0.9.29, 0.9.30부터 라노 전용 크롬): 구독 중인 구글 계정으로 로그인한 Gemini 화면에서 그림을 만든다(사용량 요금 없음).
 // 이 파일은 Electron 없이 시험할 수 있는 규칙만 둔다: 설정 값, 요청 글 정리, 파일 이름, 창이 갈 수 있는 주소, 창 안에서 돌릴 조작 글.
 // 실제 창 다루기는 geminiWindow.ts, 리더·팀원 도구는 leaderTools.ts make_image.
 import path from 'node:path';
@@ -13,9 +13,39 @@ export function imageAIFrom(raw: unknown): ImageAI {
   return v === 'gemini' ? 'gemini' : 'off';
 }
 
-/** Gemini 창 전용 저장 공간(쿠키·로그인). 앱의 다른 창·리더·팀원과 나누지 않는다 */
-export const GEMINI_PARTITION = 'persist:rano-gemini';
 export const GEMINI_URL = 'https://gemini.google.com/app';
+
+// ---------- 라노 전용 크롬 (0.9.30, 사용자 결정 B안) ----------
+// 구글이 앱 안 브라우저(Electron) 창의 로그인을 막아서, 맥에 깔린 진짜 구글 크롬을 라노 전용 프로필 폴더로 띄운다.
+// - 로그인: 조종 없이 크롬만 띄운다(자동 조종 표시가 있으면 구글이 로그인을 막는다). 사용자가 로그인하고 크롬을 끝내면(⌘Q) 상태를 확인한다.
+// - 그림 만들기: 같은 프로필을 조종 통로(포트 없이 프로그램끼리 직접 잇는 pipe)로 열어 Gemini 화면을 조작한다.
+// - 평소 쓰는 크롬 프로필(~/Library/Application Support/Google/Chrome)은 쓰지도 읽지도 않는다.
+
+/** 맥에서 구글 크롬 실행 파일 후보 */
+export function chromeCandidates(home: string): string[] {
+  const rel = 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  return [`/${rel}`, path.join(home, rel)];
+}
+
+/** 로그인용 크롬 인자: 전용 프로필 + Gemini 주소만. 조종 통로·자동 조종 표시는 넣지 않는다 */
+export function chromeLoginArgs(profileDir: string): string[] {
+  return [`--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--new-window', GEMINI_URL];
+}
+
+/** 그림 만들기용 크롬 인자(조종 도구가 기본으로 넣는 인자에 더한다) */
+export const CHROME_AUTO_ARGS: readonly string[] = ['--disable-blink-features=AutomationControlled', '--no-first-run', '--no-default-browser-check'];
+
+/**
+ * 조종 도구가 기본으로 넣지만 빼는 인자:
+ * - --enable-automation: "자동 조종 중" 표시라 구글이 막는 신호가 된다
+ * - --use-mock-keychain: 빼야 로그인 때(진짜 키체인)와 같은 방식으로 로그인 정보를 읽고, 프로필 파일 속 쿠키가 진짜 키체인으로 잠긴다
+ */
+export const CHROME_IGNORE_DEFAULT_ARGS: readonly string[] = ['--enable-automation', '--use-mock-keychain'];
+
+/** 상태 파일 내용 → 로그인 여부. 모르는 모양이면 false */
+export function loginStateFrom(raw: unknown): boolean {
+  return !!raw && typeof raw === 'object' && (raw as { loggedIn?: unknown }).loggedIn === true;
+}
 
 /** 요청 글 한도. 너무 긴 글은 잘라서 넣는다 */
 export const PROMPT_MAX = 2000;

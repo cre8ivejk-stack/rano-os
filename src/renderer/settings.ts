@@ -242,7 +242,7 @@ export class SettingsButton {
     }
     sec.appendChild(el('p', 'org-hint', '글·코드·문서·조사는 위에서 고른 Claude 가 하고, 일하다 그림이 필요하면 리더·팀원이 알아서 Gemini 로 만들어요. 만든 그림은 그 과제의 시안 폴더에 저장돼 결과물함에서 볼 수 있어요. 승인 카드와 장수 제한 없이 바로 만들어요.'));
 
-    // Gemini 계정: 앱 안 전용 창에서 구글 계정으로 한 번 로그인
+    // Gemini 계정: 라노 전용 크롬(0.9.30)에서 구글 계정으로 한 번 로그인
     const gem = el('div', 'org-row');
     const gemState = el('span', 'org-hint', 'Gemini 로그인 상태를 확인하는 중…');
     const login = button('구글 계정으로 로그인', 'btn btn-small');
@@ -258,7 +258,7 @@ export class SettingsButton {
       .catch(() => (gemState.textContent = 'Gemini 로그인 상태를 확인하지 못했어요'));
     login.addEventListener('click', async () => {
       login.disabled = true;
-      gemState.textContent = '열린 창에서 구독 중인 구글 계정으로 로그인한 뒤, 그 창을 닫아 주세요.';
+      gemState.textContent = '열린 크롬 창에서 구독 중인 구글 계정으로 로그인한 뒤, 그 크롬을 ⌘Q 로 끝내 주세요.';
       const r = await window.rano.geminiLogin().catch(() => ({ ok: false, loggedIn: false, message: '로그인 창을 열지 못했어요' }));
       showState(r.loggedIn, r.message);
       login.disabled = false;
@@ -273,7 +273,7 @@ export class SettingsButton {
     gem.append(login, logout, gemState);
     sec.appendChild(el('p', 'org-label', 'Gemini 계정'));
     sec.appendChild(gem);
-    sec.appendChild(el('p', 'org-hint', '로그인 정보는 라노 OS 의 Gemini 전용 창에만 남고, 리더·팀원은 볼 수 없어요. 그림은 구독 하루 한도 안에서 만들어져요.'));
+    sec.appendChild(el('p', 'org-hint', '맥에 깔린 구글 크롬을 라노 전용 프로필로 띄워 써요(평소 쓰는 크롬과 따로). 로그인 정보는 그 전용 프로필에만 남고, 리더·팀원은 볼 수 없어요. 그림을 만들 때 크롬 창이 잠깐 떴다 내려가요. 그림은 구독 하루 한도 안에서 만들어져요.'));
 
     const row = el('div', 'org-row');
     const save = button('저장', 'btn btn-confirm btn-small');
