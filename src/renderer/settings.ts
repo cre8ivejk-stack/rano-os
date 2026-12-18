@@ -242,7 +242,7 @@ export class SettingsButton {
     }
     sec.appendChild(el('p', 'org-hint', '글·코드·문서·조사는 위에서 고른 Claude 가 하고, 일하다 그림이 필요하면 리더·팀원이 알아서 Gemini 로 만들어요. 만든 그림은 그 과제의 시안 폴더에 저장돼 결과물함에서 볼 수 있어요. 승인 카드와 장수 제한 없이 바로 만들어요.'));
 
-    // 평소 크롬의 라노 확장 (D안, 2026-12-18): 연결돼 있으면 이쪽을 먼저 쓴다
+    // 평소 크롬의 라노 확장 (D안, 2026-12-18): 그림은 이쪽으로만 만든다(예전 라노 전용 크롬 로그인 줄은 없앰)
     {
       const extRow = el('div', 'org-row');
       const extState = el('span', 'org-hint', '크롬 확장 연결 상태를 확인하는 중…');
@@ -272,43 +272,10 @@ export class SettingsButton {
         el(
           'p',
           'org-hint',
-          '평소 쓰는 크롬에 라노 확장을 한 번 깔면, 그 크롬에 이미 로그인된 Gemini 로 그림을 만들어요(따로 로그인할 필요 없음). 그림을 만들 때 크롬에 Gemini 탭이 잠깐 생겼다 닫혀요. 까는 법: ① [크롬 확장 준비]를 누름 ② 크롬 주소창에 chrome://extensions 를 열고 오른쪽 위 "개발자 모드"를 켬 ③ "압축해제된 확장 프로그램을 로드"를 누르고, 뜬 창에서 ⌘⇧G → ⌘V → Enter → [선택] ④ 여기서 [다시 확인]. 연결되기 전에는 아래 라노 전용 크롬으로 만들어요.',
+          '평소 쓰는 크롬에 라노 확장을 한 번 깔면, 그 크롬에 이미 로그인된 Gemini 로 그림을 만들어요(따로 로그인할 필요 없음). 그림을 만들 때 크롬에 Gemini 탭이 잠깐 생겼다 닫혀요. 까는 법: ① [크롬 확장 준비]를 누름 ② 크롬 주소창에 chrome://extensions 를 열고 오른쪽 위 "개발자 모드"를 켬 ③ "압축해제된 확장 프로그램을 로드"를 누르고, 뜬 창에서 ⌘⇧G → ⌘V → Enter → [선택] ④ 여기서 [다시 확인]. 확장이 연결되지 않았으면 그림을 만들지 않고, 리더가 "크롬 확장을 설치·연결해 주세요"라고 알려 드려요. 크롬이 켜져 있어야 연결돼요. 그림은 구독 하루 한도 안에서 만들어져요.',
         ),
       );
     }
-
-    // Gemini 계정: 라노 전용 크롬(0.9.30)에서 구글 계정으로 한 번 로그인 — 확장이 연결되지 않았을 때 쓰는 예비
-    const gem = el('div', 'org-row');
-    const gemState = el('span', 'org-hint', 'Gemini 로그인 상태를 확인하는 중…');
-    const login = button('구글 계정으로 로그인', 'btn btn-small');
-    const logout = button('로그아웃', 'btn btn-small');
-    const showState = (loggedIn: boolean, extra?: string) => {
-      gemState.textContent = `${loggedIn ? '● Gemini 에 로그인됨' : '○ Gemini 에 로그인되지 않음'}${extra ? ` · ${extra}` : ''}`;
-      logout.hidden = !loggedIn;
-    };
-    logout.hidden = true;
-    window.rano
-      .geminiStatus()
-      .then((s) => showState(!!s?.loggedIn))
-      .catch(() => (gemState.textContent = 'Gemini 로그인 상태를 확인하지 못했어요'));
-    login.addEventListener('click', async () => {
-      login.disabled = true;
-      gemState.textContent = '열린 크롬 창에서 구독 중인 구글 계정으로 로그인한 뒤, 그 크롬을 ⌘Q 로 끝내 주세요.';
-      const r = await window.rano.geminiLogin().catch(() => ({ ok: false, loggedIn: false, message: '로그인 창을 열지 못했어요' }));
-      showState(r.loggedIn, r.message);
-      login.disabled = false;
-    });
-    logout.addEventListener('click', async () => {
-      logout.disabled = true;
-      const r = await window.rano.geminiLogout().catch(() => ({ ok: false, message: '로그아웃하지 못했어요' }));
-      const s = await window.rano.geminiStatus().catch(() => ({ loggedIn: false }));
-      showState(!!s.loggedIn, r.message);
-      logout.disabled = false;
-    });
-    gem.append(login, logout, gemState);
-    sec.appendChild(el('p', 'org-label', 'Gemini 계정 (예비: 라노 전용 크롬)'));
-    sec.appendChild(gem);
-    sec.appendChild(el('p', 'org-hint', '맥에 깔린 구글 크롬을 라노 전용 프로필로 띄워 써요(평소 쓰는 크롬과 따로). 로그인 정보는 그 전용 프로필에만 남고, 리더·팀원은 볼 수 없어요. 그림을 만들 때 크롬 창이 잠깐 떴다 내려가요. 그림은 구독 하루 한도 안에서 만들어져요.'));
 
     const row = el('div', 'org-row');
     const save = button('저장', 'btn btn-confirm btn-small');

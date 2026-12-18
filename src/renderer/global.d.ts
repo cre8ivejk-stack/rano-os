@@ -563,9 +563,6 @@ interface RanoApi {
   settingsSaveProfile(profile: SetupInput['profile']): Promise<AuthResult>;
   settingsSaveZones(zones: Record<Zone, string>): Promise<{ ok: boolean; message: string; needsRestart: boolean }>;
   settingsSaveModels(models: { rano: string; repoLeader: string; image?: string }): Promise<{ ok: boolean; message: string }>;
-  geminiStatus(): Promise<{ loggedIn: boolean }>;
-  geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
-  geminiLogout(): Promise<{ ok: boolean; message: string }>;
   geminiExtStatus(): Promise<{ connected: boolean; version: string | null; prepared: boolean; folder: string }>;
   geminiExtSetup(): Promise<{ ok: boolean; message: string; folder?: string }>;
   openDataFolder(): Promise<void>;

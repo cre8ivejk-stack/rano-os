@@ -72,9 +72,6 @@ const CH_UPDATE_OPEN = 'update:open-page';
 const CH_SET_PROFILE = 'settings:save-profile';
 const CH_SET_ZONES = 'settings:save-zones';
 const CH_SET_MODELS = 'settings:save-models';
-const CH_GEMINI_STATUS = 'gemini:status';
-const CH_GEMINI_LOGIN = 'gemini:login';
-const CH_GEMINI_LOGOUT = 'gemini:logout';
 const CH_GEMINI_EXT_STATUS = 'gemini:ext-status';
 const CH_GEMINI_EXT_SETUP = 'gemini:ext-setup';
 const CH_OPEN_DATA = 'settings:open-data-folder';
@@ -297,15 +294,6 @@ const api: RanoApi = {
   },
   settingsSaveModels(m: { rano: string; repoLeader: string; image?: string }): Promise<{ ok: boolean; message: string }> {
     return ipcRenderer.invoke(CH_SET_MODELS, { rano: String(m?.rano ?? 'keep'), repoLeader: String(m?.repoLeader ?? 'keep'), image: String(m?.image ?? 'keep') });
-  },
-  geminiStatus(): Promise<{ loggedIn: boolean }> {
-    return ipcRenderer.invoke(CH_GEMINI_STATUS);
-  },
-  geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }> {
-    return ipcRenderer.invoke(CH_GEMINI_LOGIN);
-  },
-  geminiLogout(): Promise<{ ok: boolean; message: string }> {
-    return ipcRenderer.invoke(CH_GEMINI_LOGOUT);
   },
   geminiExtStatus(): Promise<{ connected: boolean; version: string | null; prepared: boolean; folder: string }> {
     return ipcRenderer.invoke(CH_GEMINI_EXT_STATUS);

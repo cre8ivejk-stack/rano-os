@@ -1,7 +1,7 @@
 // 평소 크롬의 라노 확장 ⇄ 라노 앱 (D안, 2026-12-18). Electron 을 부르지 않아 가짜 중계로 시험할 수 있다.
 // - ExtBridge: 앱 데이터 폴더의 소켓 파일에서 중계 프로그램(host.js)의 연결을 받고, 그림 만들기 요청을 보내 결과를 받는다.
 // - prepareExtension: [크롬 확장 준비] 단추 — 확장 파일 복사, 중계 프로그램 쓰기, 크롬에 안내 파일 쓰기.
-// - pickImageMaker: 확장이 연결돼 있으면 확장으로, 아니면 예전 라노 전용 크롬(geminiWindow.ts)으로 만든다.
+// - pickImageMaker: 확장이 연결돼 있으면 확장으로 만들고, 아니면 [크롬 확장 준비] 안내를 돌려준다(예전 라노 전용 크롬 방식은 12/18 없앰).
 import { randomUUID } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import net from 'node:net';
@@ -186,9 +186,13 @@ export class ExtBridge {
   }
 }
 
-/** 확장이 연결돼 있으면 확장으로, 아니면 예전 방식(fallback)으로 만든다 */
-export function pickImageMaker(bridge: { status(): { connected: boolean }; make: ImageMaker }, fallback: ImageMaker): ImageMaker {
-  return (req) => (bridge.status().connected ? bridge.make(req) : fallback(req));
+/** 확장이 연결되지 않았을 때 리더·팀원에게 돌려주는 안내 */
+export const EXT_NOT_CONNECTED_MSG =
+  '크롬 확장이 연결되어 있지 않아 그림을 만들지 못했어요. 정규님께 "설정 › 모델 › [크롬 확장 준비]로 평소 크롬에 라노 확장을 설치·연결해 주세요"라고 알려 주세요(크롬이 켜져 있어야 연결돼요).';
+
+/** 그림은 평소 크롬의 라노 확장으로만 만든다. 연결이 없으면 다른 방식으로 넘어가지 않고 안내만 돌려준다 */
+export function pickImageMaker(bridge: { status(): { connected: boolean }; make: ImageMaker }): ImageMaker {
+  return (req) => (bridge.status().connected ? bridge.make(req) : Promise.resolve({ ok: false, message: EXT_NOT_CONNECTED_MSG }));
 }
 
 export interface ExtPaths {

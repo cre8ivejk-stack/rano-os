@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { ExtBridge, extPathsFrom, extensionPrepared, pickImageMaker, prepareExtension } from './extensionBridge.js';
+import { EXT_NOT_CONNECTED_MSG, ExtBridge, extPathsFrom, extensionPrepared, pickImageMaker, prepareExtension } from './extensionBridge.js';
 import { EXTENSION_FILES, EXTENSION_ID, HOST_JS, NATIVE_HOST_NAME, decodeNative, encodeNative, hostWrapper, nativeHostManifest, nativeHostsDir, shQuote } from './extensionRules.js';
 import type { ImageMakeResult } from './imageMaker.js';
 
@@ -79,15 +79,19 @@ test('확장 준비: 확장 파일 복사, 중계 프로그램(실행 가능), �
   assert.equal(bad.ok, false);
 });
 
-test('고르기: 확장이 연결돼 있으면 확장, 아니면 예전 방식', async () => {
+test('고르기: 확장이 연결돼 있으면 확장, 아니면 다른 방식 없이 [크롬 확장 준비] 안내', async () => {
   let connected = false;
   const used: string[] = [];
   const ok = (who: string) => async (): Promise<ImageMakeResult> => (used.push(who), { ok: false, message: who });
-  const maker = pickImageMaker({ status: () => ({ connected }), make: ok('ext') }, ok('old'));
-  await maker({ prompt: 'a' });
+  const maker = pickImageMaker({ status: () => ({ connected }), make: ok('ext') });
+  const off = await maker({ prompt: 'a' });
+  assert.equal(off.ok, false);
+  assert.equal(off.ok === false && off.message, EXT_NOT_CONNECTED_MSG);
+  assert.match(EXT_NOT_CONNECTED_MSG, /크롬 확장 준비/);
+  assert.equal(off.ok === false && off.needsLogin, undefined); // 그림 없이 일을 이어 가라는 말이 붙도록
   connected = true;
   await maker({ prompt: 'b' });
-  assert.deepEqual(used, ['old', 'ext']);
+  assert.deepEqual(used, ['ext']);
 });
 
 // ---------- 진짜 중계 프로그램으로 끝까지 ----------

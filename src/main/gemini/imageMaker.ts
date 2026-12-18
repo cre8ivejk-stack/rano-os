@@ -1,4 +1,4 @@
-// 이미지 만들기 연결 자리 (0.9.29): 실제로 그림을 만드는 쪽(Electron 의 Gemini 창, geminiWindow.ts)을 main.ts 가 여기에 꽂는다.
+// 이미지 만들기 연결 자리 (0.9.29): 실제로 그림을 만드는 쪽(평소 크롬의 라노 확장, extensionBridge.ts pickImageMaker)을 main.ts 가 여기에 꽂는다.
 // leaderTools.ts 의 make_image 는 이 자리만 보므로 Electron 없이 가짜로 시험할 수 있다.
 import { promises as fs, existsSync } from 'node:fs';
 import { cleanImagePrompt, extFromMime, imageFilePath } from './geminiRules.js';

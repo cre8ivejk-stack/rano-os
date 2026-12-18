@@ -1,4 +1,4 @@
-// 이미지 만들기(Gemini 구독 계정, 0.9.29) 시험: 설정 값, 요청 글·파일 이름 정리, 창이 갈 수 있는 주소, 새 그림 고르기,
+// 이미지 만들기(Gemini 구독 계정, 0.9.29) 시험: 설정 값, 요청 글·파일 이름 정리,
 // make_image 몸통(가짜 만들기로 시안 폴더 저장), 설정 저장, 팀원 도구 목록.
 // 실행: 빌드 후 `node --test dist/main/gemini/gemini.test.js`
 import assert from 'node:assert/strict';
@@ -11,8 +11,7 @@ import { loadConfig } from '../config.js';
 import { createSetup } from '../setup.js';
 import { loadRoles } from '../mission/roles.js';
 import { MAKE_IMAGE_TOOL } from '../mission/leaderPermissions.js';
-import { CHROME_AUTO_ARGS, CHROME_IGNORE_DEFAULT_ARGS, chromeCandidates, chromeLoginArgs, loginStateFrom } from './geminiRules.js';
-import { cleanImagePrompt, extFromMime, geminiNavAllowed, imageAIFrom, imageFilePath, looksLoggedIn, pickNewImage, PROMPT_MAX, sniffImageMime } from './geminiRules.js';
+import { cleanImagePrompt, extFromMime, imageAIFrom, imageFilePath, PROMPT_MAX, sniffImageMime } from './geminiRules.js';
 import { makeImageToFile, type ImageMaker } from './imageMaker.js';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
@@ -50,38 +49,6 @@ test('파일 이름: 폴더 밖으로 못 나가고, 같은 이름이면 -2', ()
   assert.match(path.basename(imageFilePath(dir, '', '.png', none, new Date(2026, 11, 18, 9, 5, 7))), /^image-20261218-090507\.png$/);
   const taken = new Set(['/x/drafts/a.png', '/x/drafts/a-2.png']);
   assert.equal(imageFilePath(dir, 'a', '.png', (p) => taken.has(p)), '/x/drafts/a-3.png');
-});
-
-test('Gemini 창이 열 수 있는 주소: https 구글 주소만', () => {
-  for (const ok of ['https://gemini.google.com/app', 'https://accounts.google.com/signin', 'https://lh3.googleusercontent.com/a.png', 'https://accounts.google.co.kr/', 'https://accounts.youtube.com/x'])
-    assert.equal(geminiNavAllowed(ok), true, ok);
-  for (const no of ['http://gemini.google.com/', 'https://google.com.evil.io/', 'https://evilgoogle.com/', 'file:///etc/passwd', 'javascript:alert(1)', 'https://example.com/'])
-    assert.equal(geminiNavAllowed(no), false, no);
-});
-
-test('라노 전용 크롬(0.9.30): 로그인은 조종 없이, 그림 만들기는 자동 조종 표시를 빼고 같은 키체인으로', () => {
-  const prof = '/Users/x/Library/Application Support/라노 OS/gemini-chrome';
-  const login = chromeLoginArgs(prof);
-  assert.ok(login.includes(`--user-data-dir=${prof}`));
-  assert.equal(login[login.length - 1], 'https://gemini.google.com/app');
-  // 로그인 크롬에는 조종 통로·자동 조종 표시·가짜 키체인이 없어야 구글이 막지 않는다
-  assert.equal(login.some((a) => /remote-debugging|enable-automation|mock-keychain/.test(a)), false);
-  // 평소 크롬 프로필을 가리키지 않는다
-  assert.equal(login.some((a) => a.includes('Google/Chrome')), false);
-  assert.ok(CHROME_AUTO_ARGS.includes('--disable-blink-features=AutomationControlled'));
-  assert.equal(CHROME_AUTO_ARGS.some((a) => /remote-debugging-port/.test(a)), false); // 포트를 열지 않는다(pipe)
-  assert.deepEqual([...CHROME_IGNORE_DEFAULT_ARGS].sort(), ['--enable-automation', '--use-mock-keychain']);
-  assert.deepEqual(chromeCandidates('/Users/x'), ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Users/x/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']);
-  assert.equal(loginStateFrom({ loggedIn: true }), true);
-  for (const no of [null, {}, { loggedIn: 'true' }, 'x', []]) assert.equal(loginStateFrom(no), false);
-});
-
-test('로그인 판단과 새 그림 고르기', () => {
-  assert.equal(looksLoggedIn(['NID', '__Secure-1PSID']), true);
-  assert.equal(looksLoggedIn(['NID', 'AEC']), false);
-  const before = ['https://lh3.googleusercontent.com/old'];
-  assert.equal(pickNewImage(before, [{ src: before[0], w: 1024, h: 1024 }, { src: 'blob:x', w: 40, h: 40 }]), null);
-  assert.deepEqual(pickNewImage(before, [{ src: 'blob:new', w: 1024, h: 768 }]), { src: 'blob:new', w: 1024, h: 768 });
 });
 
 test('make_image 몸통: 시안 폴더에 저장하고 위치를 알려 줌', async () => {
