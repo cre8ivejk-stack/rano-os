@@ -1,6 +1,7 @@
 // 미션 팀원(서브에이전트) 역할 파일을 읽어 SDK 의 AgentDefinition 으로 바꾼다. 역할 파일은 읽기만 한다.
 import { dbReadGuide } from './dbRead.js';
-import { PROPOSE_COMMANDS_TOOL } from './leaderPermissions.js';
+import { MAKE_IMAGE_TOOL, PROPOSE_COMMANDS_TOOL } from './leaderPermissions.js';
+import { imageAIFrom } from '../gemini/geminiRules.js';
 import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -161,6 +162,8 @@ export function loadRoles(config: RanoConfig, mission: MissionConfig): Record<st
       if (!parsed.tools && conns.length) tools = undefined; // 리더가 가진 도구(켜진 연결 포함)를 그대로 물려받는다
       // 실행 목록 한 번에 승인 도구는 팀원도 쓴다(승인이 필요한 명령을 여러 번 돌릴 때)
       if (tools && !tools.includes(PROPOSE_COMMANDS_TOOL)) tools = [...tools, PROPOSE_COMMANDS_TOOL];
+      // 이미지 만들기(Gemini)를 켠 때는 팀원도 그림을 만든다 (0.9.29)
+      if (tools && imageAIFrom(config.raw) === 'gemini' && !tools.includes(MAKE_IMAGE_TOOL)) tools = [...tools, MAKE_IMAGE_TOOL];
     }
     out[role] = {
       description: parsed.description,

@@ -400,6 +400,7 @@ interface AppSettings {
 interface ModelSettings {
   rano: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
   repoLeader: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
+  image?: 'gemini' | 'off';
 }
 
 interface MissionProposal {
@@ -561,7 +562,10 @@ interface RanoApi {
   authOpenLoginPage(url: string): Promise<void>;
   settingsSaveProfile(profile: SetupInput['profile']): Promise<AuthResult>;
   settingsSaveZones(zones: Record<Zone, string>): Promise<{ ok: boolean; message: string; needsRestart: boolean }>;
-  settingsSaveModels(models: { rano: string; repoLeader: string }): Promise<{ ok: boolean; message: string }>;
+  settingsSaveModels(models: { rano: string; repoLeader: string; image?: string }): Promise<{ ok: boolean; message: string }>;
+  geminiStatus(): Promise<{ loggedIn: boolean }>;
+  geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
+  geminiLogout(): Promise<{ ok: boolean; message: string }>;
   openDataFolder(): Promise<void>;
   updateCheck(): Promise<UpdateInfo>;
   openReleasePage(url: string): Promise<void>;

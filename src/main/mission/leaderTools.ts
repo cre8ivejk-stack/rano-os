@@ -9,6 +9,7 @@ import { LEADER_MCP_NAME, MEMBER_MODEL_LABEL, type MemberModel, type ApprovalQue
 import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RUN_PLAN_KINDS, MSG_ALONE, redactCommand, maskLineSoft, type CommandGrant, type LeaderGuard } from './leaderPermissions.js';
 import { checkPreviewFile, PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { englishFields, koreanRetryMessage } from './koreanCheck.js';
+import { makeImageToFile, type ImageMaker } from '../gemini/imageMaker.js';
 
 export const LEADER_APPROVAL_KINDS = ['teamPlan', 'decision', 'numbers', 'reverseDecision', 'estimate', 'external', 'other'] as const;
 
@@ -21,6 +22,7 @@ export interface LeaderToolsDeps {
   emitActivity?: (text: string) => void;
   pastReports?: (taskId?: string, query?: string) => string; // 이 미션의 지난 과제 보고 읽기
   checkLater?: (minutes: number, what: string) => string; // 몇 분 뒤 다시 확인 예약(결과 안내 글을 돌려준다)
+  makeImage?: ImageMaker; // 이미지 만들기(설정 › 모델에서 Gemini 를 고른 때만). 있으면 make_image 도구를 붙인다 (0.9.29)
 }
 
 /**
@@ -859,5 +861,40 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
     async (args) => text(deps.checkLater ? deps.checkLater(Number(args.afterMinutes), String(args.what ?? '')) : '(지금은 다시 확인을 예약할 수 없어요. 보고에 "나중에 확인할 일"로 적어 주세요)'),
   );
 
-  return createSdkMcpServer({ name: LEADER_MCP_NAME, version: '0.1.0', tools: [requestApproval, proposeChanges, proposeCommands, proposeRelease, workSolo, pastReports, checkLater] });
+  // 이미지 만들기 (0.9.29, 사용자 결정): 구독 중인 구글 계정의 Gemini 창에서 그림을 만들어 이 과제의 시안 폴더에 저장한다.
+  // 리더·팀원이 일하다 그림이 필요하면 스스로 부른다. 상한·승인 카드 없이 바로 만든다(사용자 결정 3-C). 사용량 요금 없음(구독 안)
+  const make = deps.makeImage;
+  const makeImage = make
+    ? tool(
+        'make_image',
+        [
+          '그림(이미지)을 만듭니다. 사용자가 구독 중인 구글 Gemini(나노바나나 등)로 만들고, 이 과제의 시안 폴더에 png·jpg 파일로 저장한 뒤 파일 위치를 돌려줍니다.',
+          '일하다가 그림이 필요하면(표지·배너·삽화·아이콘·사진 같은 그림, 화면 시안에 넣을 그림) SVG·HTML 로 직접 그리지 말고 이 도구를 씁니다. 글·코드·문서·조사는 지금처럼 직접 합니다.',
+          'prompt 에는 무엇을 어떤 모양으로 그릴지 구체적으로 적습니다(주제, 크기·비율, 색, 분위기, 들어갈 글자). 한국어로 써도 됩니다. 한 번에 한 장씩 만듭니다(1~3분쯤 걸림).',
+          '비밀 값·개인 정보는 prompt 에 넣지 않습니다. 실패하면 그림 없이 일을 이어 가고 보고에 적습니다.',
+        ].join('\n'),
+        {
+          prompt: z.string().describe('무엇을 그릴지(구체적으로)'),
+          fileName: z.string().optional().describe('저장할 파일 이름(확장자 없이, 예: 겨울세일-배너). 비우면 시각으로 정함'),
+        },
+        async (args) => {
+          const task = guard.currentTask();
+          if (!task) return text('진행 중인 과제가 없어요.', true);
+          deps.emitActivity?.(`${guard.leaderLabel}: 이미지 만들기(Gemini): ${String(args.prompt ?? '').replace(/\s+/g, ' ').slice(0, 60)}`);
+          try {
+            const r = await makeImageToFile(make, guard.draftsDir(task.id), args, { signal: deps.signal, onNote: (t) => deps.emitActivity?.(`${guard.leaderLabel}: ${t}`) });
+            if (r.ok) deps.emitActivity?.(`${guard.leaderLabel}: 그림을 만들었어요: ${path.basename(r.file ?? '')}`);
+            return text(r.text, !r.ok);
+          } catch {
+            return text('그림을 저장하다 오류가 났어요. 그림 없이 일을 이어 가고 보고에 적어 주세요.', true);
+          }
+        },
+      )
+    : null;
+
+  return createSdkMcpServer({
+    name: LEADER_MCP_NAME,
+    version: '0.1.0',
+    tools: [requestApproval, proposeChanges, proposeCommands, proposeRelease, workSolo, pastReports, checkLater, ...(makeImage ? [makeImage] : [])],
+  });
 }

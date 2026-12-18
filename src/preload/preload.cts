@@ -72,6 +72,9 @@ const CH_UPDATE_OPEN = 'update:open-page';
 const CH_SET_PROFILE = 'settings:save-profile';
 const CH_SET_ZONES = 'settings:save-zones';
 const CH_SET_MODELS = 'settings:save-models';
+const CH_GEMINI_STATUS = 'gemini:status';
+const CH_GEMINI_LOGIN = 'gemini:login';
+const CH_GEMINI_LOGOUT = 'gemini:logout';
 const CH_OPEN_DATA = 'settings:open-data-folder';
 const CH_AUTH = {
   status: 'auth:status',
@@ -290,8 +293,17 @@ const api: RanoApi = {
   settingsSaveZones(z: Record<Zone, string>): Promise<{ ok: boolean; message: string; needsRestart: boolean }> {
     return ipcRenderer.invoke(CH_SET_ZONES, { work: String(z?.work ?? ''), personal: String(z?.personal ?? '') });
   },
-  settingsSaveModels(m: { rano: string; repoLeader: string }): Promise<{ ok: boolean; message: string }> {
-    return ipcRenderer.invoke(CH_SET_MODELS, { rano: String(m?.rano ?? 'keep'), repoLeader: String(m?.repoLeader ?? 'keep') });
+  settingsSaveModels(m: { rano: string; repoLeader: string; image?: string }): Promise<{ ok: boolean; message: string }> {
+    return ipcRenderer.invoke(CH_SET_MODELS, { rano: String(m?.rano ?? 'keep'), repoLeader: String(m?.repoLeader ?? 'keep'), image: String(m?.image ?? 'keep') });
+  },
+  geminiStatus(): Promise<{ loggedIn: boolean }> {
+    return ipcRenderer.invoke(CH_GEMINI_STATUS);
+  },
+  geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }> {
+    return ipcRenderer.invoke(CH_GEMINI_LOGIN);
+  },
+  geminiLogout(): Promise<{ ok: boolean; message: string }> {
+    return ipcRenderer.invoke(CH_GEMINI_LOGOUT);
   },
   async openDataFolder(): Promise<void> {
     await ipcRenderer.invoke(CH_OPEN_DATA);

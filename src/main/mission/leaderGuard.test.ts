@@ -434,6 +434,7 @@ test('팀원도 실행 목록 도구를 쓸 수 있고, 다른 리더 도구는 
   const g = newGuard();
   g.markTeamApproved('t1');
   assert.equal(await judgeAs(g, 'mcp__rano-leader__propose_commands', { title: 'x' }, 'a1'), 'allow');
+  assert.equal(await judgeAs(g, 'mcp__rano-leader__make_image', { prompt: '배너' }, 'a1'), 'allow'); // 0.9.29 이미지 만들기(Gemini)
   assert.equal(await judgeAs(g, 'mcp__rano-leader__request_approval', { kind: 'other' }, 'a1'), 'deny');
 });
 

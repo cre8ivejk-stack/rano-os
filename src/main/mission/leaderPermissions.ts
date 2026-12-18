@@ -45,6 +45,8 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
 const LEADER_TOOL_PREFIX = `mcp__${LEADER_MCP_NAME}__`;
 /** 실행 목록 한 번에 승인 도구(리더·팀원 모두 쓸 수 있음) */
 export const PROPOSE_COMMANDS_TOOL = `${LEADER_TOOL_PREFIX}propose_commands`;
+/** 이미지 만들기(Gemini, 0.9.29): 팀원도 쓴다. 그림은 이 과제의 시안 폴더에만 저장된다 */
+export const MAKE_IMAGE_TOOL = `${LEADER_TOOL_PREFIX}make_image`;
 /** 실행 목록으로 미리 승인할 수 있는 명령 종류. 커밋·삭제·DB·배포·작업 폴더 쓰기는 하나씩 묻는다 */
 export const RUN_PLAN_KINDS = new Set(['command', 'outsideWrite']);
 /** 릴리즈 목록(propose_release, 리더만)으로 한 장에 승인할 수 있는 명령 종류: 일반 명령·커밋(push 포함)·배포. 지우기·DB·파일 쓰기는 안 된다 (0.9.11) */
@@ -1820,7 +1822,7 @@ export function decideApprovalStage(
 
   // 리더 전용 도구(request_approval)
   if (toolName.startsWith(LEADER_TOOL_PREFIX)) {
-    if (actor.isSubagent && toolName !== PROPOSE_COMMANDS_TOOL) return { type: 'deny', reason: '팀원이 리더 도구를 쓰려 함', message: '승인 요청은 리더가 올려요. 필요한 내용을 결과 보고에 적어 주세요.' };
+    if (actor.isSubagent && toolName !== PROPOSE_COMMANDS_TOOL && toolName !== MAKE_IMAGE_TOOL) return { type: 'deny', reason: '팀원이 리더 도구를 쓰려 함', message: '승인 요청은 리더가 올려요. 필요한 내용을 결과 보고에 적어 주세요.' };
     if (mcpServer && !(mcpServer.source === 'sdk' && mcpServer.name === LEADER_MCP_NAME)) {
       return { type: 'deny', reason: '앱이 등록하지 않은 도구 서버', message: MSG_UNKNOWN };
     }

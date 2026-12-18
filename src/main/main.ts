@@ -42,6 +42,9 @@ import { redactCommand } from './mission/leaderPermissions.js';
 import { today, zoneText } from './admin/paths.js';
 import { checkTrustAtStart, trustNoticeText } from './admin/trustLog.js';
 import { createSetup } from './setup.js';
+import { imageAIFrom } from './gemini/geminiRules.js';
+import { setImageMaker } from './gemini/imageMaker.js';
+import { geminiLogin, geminiLogout, geminiStatus, makeImageWithGemini } from './gemini/geminiWindow.js';
 import { createAuth } from './engine/auth.js';
 import { checkForUpdate, repoSlug } from './engine/update.js';
 import { findLocalBuild, readBundleInfo, runningBundle, SWAP_SCRIPT } from './engine/localBuild.js';
@@ -826,7 +829,12 @@ async function boot() {
   });
   ipcMain.handle(IPC.settingsSaveProfile, (_e, p: any) => setup.saveProfile(p ?? {}).catch(() => ({ ok: false, message: '저장하지 못했어요' })));
   ipcMain.handle(IPC.settingsSaveZones, (_e, z: any) => setup.saveZones({ work: String(z?.work ?? ''), personal: String(z?.personal ?? '') }).catch(() => ({ ok: false, message: '저장하지 못했어요', needsRestart: false })));
-  ipcMain.handle(IPC.settingsSaveModels, (_e, m: any) => setup.saveModels({ rano: m?.rano, repoLeader: m?.repoLeader }).catch(() => ({ ok: false, message: '저장하지 못했어요' })));
+  ipcMain.handle(IPC.settingsSaveModels, (_e, m: any) => setup.saveModels({ rano: m?.rano, repoLeader: m?.repoLeader, image: m?.image }).catch(() => ({ ok: false, message: '저장하지 못했어요' })));
+  // Gemini 구독 계정 창 (0.9.29): 로그인 상태·로그인·로그아웃. 그림 만들기는 리더 도구 make_image 가 setImageMaker 자리로 부른다
+  setImageMaker(makeImageWithGemini);
+  ipcMain.handle(IPC.geminiStatus, () => geminiStatus());
+  ipcMain.handle(IPC.geminiLogin, () => geminiLogin().catch(() => ({ ok: false, loggedIn: false, message: '로그인 창을 열지 못했어요' })));
+  ipcMain.handle(IPC.geminiLogout, () => geminiLogout());
   ipcMain.handle(IPC.openDataFolder, async () => {
     await shell.openPath(config.rootDir);
   });
@@ -877,7 +885,7 @@ async function boot() {
     if (raw.roleLabels && typeof raw.roleLabels === 'object')
       for (const [k, v] of Object.entries(raw.roleLabels as Record<string, unknown>)) if (typeof v === 'string' && v.trim()) roleLabels[k] = v.trim().slice(0, 30);
     const model = (id: string) => ({ kind: modelKindOf(id), id });
-    return { roleLabels, zones: zoneText(config), version: app.getVersion(), models: { rano: model(config.models.rano), repoLeader: model(config.models.repoLeader) } };
+    return { roleLabels, zones: zoneText(config), version: app.getVersion(), models: { rano: model(config.models.rano), repoLeader: model(config.models.repoLeader), image: imageAIFrom(config.raw) } };
   });
   ipcMain.handle(IPC.orgRestart, () => {
     // 기다리던 과제는 대기열 기록으로 다음 실행 때 이어 간다 (before-quit 에서 정리)

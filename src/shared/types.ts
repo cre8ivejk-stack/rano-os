@@ -147,6 +147,7 @@ export interface AppSettings {
 export interface ModelSettings {
   rano: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
   repoLeader: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
+  image: 'gemini' | 'off'; // 이미지 만들기를 맡을 AI (0.9.29, rano.json imageAI)
 }
 
 /** 구역: 회사(~/work)와 개인(~/personal). 미션은 자기 구역 루트 아래 폴더만 쓰고, denyRead 는 그 구역 미션이 읽지도 쓰지도 못한다. */
@@ -549,7 +550,10 @@ export const IPC = {
   updateInstallLocal: 'update:install-local', // invoke → { ok, message? } (확인 창 뒤 앱을 끄고 새 판으로 바꿔 다시 켠다)
   settingsSaveProfile: 'settings:save-profile', // invoke(profile) → me.md
   settingsSaveZones: 'settings:save-zones', // invoke(zones) 미션이 있는 구역은 거절
-  settingsSaveModels: 'settings:save-models', // invoke({ rano, repoLeader }: 'opus'|'sonnet'|'fable'|'keep') → rano.json models, 켜진 앱에도 바로
+  settingsSaveModels: 'settings:save-models', // invoke({ rano, repoLeader }: 'opus'|'sonnet'|'fable'|'keep', image: 'gemini'|'off'|'keep') → rano.json models·imageAI, 켜진 앱에도 바로
+  geminiStatus: 'gemini:status', // invoke → { loggedIn } 앱 안 Gemini 창 로그인 상태 (0.9.29)
+  geminiLogin: 'gemini:login', // invoke → { ok, loggedIn, message } 로그인 창을 띄우고 닫히면 상태를 돌려준다
+  geminiLogout: 'gemini:logout', // invoke → { ok, message } Gemini 창 저장 공간 비우기
   openDataFolder: 'settings:open-data-folder', // Finder 로 데이터 폴더 열기
   authStatus: 'auth:status',
   authStartLogin: 'auth:start-login', // invoke(kind) → { ok, url? } 로그인 페이지를 브라우저로 연다
@@ -623,7 +627,10 @@ export interface RanoApi {
   authOpenLoginPage(url: string): Promise<void>;
   settingsSaveProfile(profile: SetupInput['profile']): Promise<AuthResult>;
   settingsSaveZones(zones: Record<Zone, string>): Promise<{ ok: boolean; message: string; needsRestart: boolean }>;
-  settingsSaveModels(models: { rano: string; repoLeader: string }): Promise<{ ok: boolean; message: string }>;
+  settingsSaveModels(models: { rano: string; repoLeader: string; image?: string }): Promise<{ ok: boolean; message: string }>;
+  geminiStatus(): Promise<{ loggedIn: boolean }>;
+  geminiLogin(): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
+  geminiLogout(): Promise<{ ok: boolean; message: string }>;
   openDataFolder(): Promise<void>;
   updateCheck(): Promise<UpdateInfo>;
   openReleasePage(url: string): Promise<void>;

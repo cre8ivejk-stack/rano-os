@@ -218,12 +218,69 @@ export class SettingsButton {
       box.append(lab, sel);
       sec.appendChild(box);
     }
+    // 이미지 만들기 (0.9.29): 리더·팀원이 일하다 그림이 필요하면 여기서 고른 AI 를 알아서 부른다
+    let imagePick: string = models.image === 'gemini' ? 'gemini' : 'off';
+    {
+      const sel = el('select', 'org-input org-select');
+      for (const [value, text] of [
+        ['gemini', 'Gemini · 구독 중인 구글 계정으로 (추가 요금 없음)'],
+        ['off', '쓰지 않음'],
+      ] as const) {
+        const o = el('option');
+        o.value = value;
+        o.textContent = text;
+        sel.appendChild(o);
+      }
+      sel.value = imagePick;
+      sel.addEventListener('change', () => (imagePick = sel.value));
+      const box = el('div', 'org-field');
+      const lab = el('label', 'org-label', '이미지 만들기');
+      sel.id = 'settings-model-image';
+      lab.htmlFor = sel.id;
+      box.append(lab, sel);
+      sec.appendChild(box);
+    }
+    sec.appendChild(el('p', 'org-hint', '글·코드·문서·조사는 위에서 고른 Claude 가 하고, 일하다 그림이 필요하면 리더·팀원이 알아서 Gemini 로 만들어요. 만든 그림은 그 과제의 시안 폴더에 저장돼 결과물함에서 볼 수 있어요. 승인 카드와 장수 제한 없이 바로 만들어요.'));
+
+    // Gemini 계정: 앱 안 전용 창에서 구글 계정으로 한 번 로그인
+    const gem = el('div', 'org-row');
+    const gemState = el('span', 'org-hint', 'Gemini 로그인 상태를 확인하는 중…');
+    const login = button('구글 계정으로 로그인', 'btn btn-small');
+    const logout = button('로그아웃', 'btn btn-small');
+    const showState = (loggedIn: boolean, extra?: string) => {
+      gemState.textContent = `${loggedIn ? '● Gemini 에 로그인됨' : '○ Gemini 에 로그인되지 않음'}${extra ? ` · ${extra}` : ''}`;
+      logout.hidden = !loggedIn;
+    };
+    logout.hidden = true;
+    window.rano
+      .geminiStatus()
+      .then((s) => showState(!!s?.loggedIn))
+      .catch(() => (gemState.textContent = 'Gemini 로그인 상태를 확인하지 못했어요'));
+    login.addEventListener('click', async () => {
+      login.disabled = true;
+      gemState.textContent = '열린 창에서 구독 중인 구글 계정으로 로그인한 뒤, 그 창을 닫아 주세요.';
+      const r = await window.rano.geminiLogin().catch(() => ({ ok: false, loggedIn: false, message: '로그인 창을 열지 못했어요' }));
+      showState(r.loggedIn, r.message);
+      login.disabled = false;
+    });
+    logout.addEventListener('click', async () => {
+      logout.disabled = true;
+      const r = await window.rano.geminiLogout().catch(() => ({ ok: false, message: '로그아웃하지 못했어요' }));
+      const s = await window.rano.geminiStatus().catch(() => ({ loggedIn: false }));
+      showState(!!s.loggedIn, r.message);
+      logout.disabled = false;
+    });
+    gem.append(login, logout, gemState);
+    sec.appendChild(el('p', 'org-label', 'Gemini 계정'));
+    sec.appendChild(gem);
+    sec.appendChild(el('p', 'org-hint', '로그인 정보는 라노 OS 의 Gemini 전용 창에만 남고, 리더·팀원은 볼 수 없어요. 그림은 구독 하루 한도 안에서 만들어져요.'));
+
     const row = el('div', 'org-row');
     const save = button('저장', 'btn btn-confirm btn-small');
     const msg = el('span');
     save.addEventListener('click', async () => {
       save.disabled = true;
-      const r = await window.rano.settingsSaveModels({ ...pick }).catch(() => ({ ok: false, message: '저장하지 못했어요' }));
+      const r = await window.rano.settingsSaveModels({ ...pick, image: imagePick }).catch(() => ({ ok: false, message: '저장하지 못했어요' }));
       msg.replaceChildren(note(r.message, r.ok));
       save.disabled = false;
     });

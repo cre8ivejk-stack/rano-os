@@ -34,6 +34,8 @@ import { fileNoteForLeader, shareWithMission } from '../engine/attachments.js';
 import { fetchPlanLimits, recordLimit, recordResult } from '../engine/usage.js';
 import { roleSkills, skillCatalog } from '../skills/skills.js';
 import { mcpServersFor } from '../connectors/connectors.js';
+import { imageAIFrom } from '../gemini/geminiRules.js';
+import { imageMaker } from '../gemini/imageMaker.js';
 import { liveMcpServers } from '../connectors/probe.js';
 import { noteConnectorState } from '../connectors/connectors.js';
 import { connectorFailReason } from '../connectors/readTools.js';
@@ -513,7 +515,12 @@ export class MissionLeader implements MissionLeaderApi {
     );
     // 과제마다 바뀌는 미션 자료(코드 지도·미션 기억)는 시스템 프롬프트가 아니라 과제 글 끝에 붙인다. 이어 가는 시도(resume)에는 앞 글에 이미 있다
     if (!resume) prompt = `${prompt}\n\n${buildLeaderMaterial(ctx)}`;
-    const systemPrompt = buildLeaderSystemPrompt({ ...ctx, tmpDir }) + (mission.stagePolicy === 'approval' ? skillCatalog([], true) : '') + connBlock + downBlock;
+    // 이미지 만들기(Gemini 구독 계정, 0.9.29): 설정 › 모델에서 켠 때만 도구와 안내를 붙인다
+    const imageOn = mission.stagePolicy === 'approval' && imageAIFrom(config.raw) === 'gemini' && !!imageMaker();
+    const imageBlock = imageOn
+      ? `\n\n## 이미지 만들기 (Gemini)\n- 일하다가 그림(표지·배너·삽화·아이콘·사진 같은 그림)이 필요하면 mcp__${LEADER_MCP_NAME}__make_image 도구로 만든다. 사용자가 구독 중인 구글 Gemini 로 만들고, 이 과제의 시안 폴더에 저장된다(승인 없음, 추가 요금 없음).\n- 글·코드·문서·조사는 지금처럼 직접 한다. 그림을 SVG·HTML 로 직접 그리지 않는다(도형·도표·화면 와이어프레임은 예외).\n- 팀원에게 그림이 필요한 일을 맡길 때는 "make_image 도구로 만들 것"이라고 지시에 적는다. 만든 그림 파일 이름은 보고에 적는다.`
+      : '';
+    const systemPrompt = buildLeaderSystemPrompt({ ...ctx, tmpDir }) + (mission.stagePolicy === 'approval' ? skillCatalog([], true) : '') + connBlock + downBlock + imageBlock;
 
     // 팀원도 같은 규칙을 따르도록 역할 프롬프트 끝에 규칙 파일을 붙인다(설정 파일은 불러오지 않으므로)
     const rulesBlock = ctx.rules.map((r) => `### ${r.file}\n${r.content.trim()}`).join('\n\n');
@@ -544,6 +551,7 @@ export class MissionLeader implements MissionLeaderApi {
           emitActivity: (t) => this.emitActivity(t),
           pastReports: (taskId, query) => describePastReports(this.outputs?.list(mission.id) ?? [], this.currentTask?.id, taskId, query),
           checkLater: (minutes, what) => (this.followUp && this.currentTask?.id ? this.followUp(this.currentTask.id, minutes, what) : '(지금은 다시 확인을 예약할 수 없어요. 보고에 "나중에 확인할 일"로 적어 주세요)'),
+          makeImage: imageOn ? (imageMaker() ?? undefined) : undefined,
         })
       : null;
     const env = buildSdkEnv(config);

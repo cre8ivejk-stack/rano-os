@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { MemoryServiceApi, RanoConfig, SetupInput, SetupStatus, Zone } from '../shared/types.js';
 import { expandHome, modelIdFor } from './config.js';
 import { isBlockedPath } from './engine/permissions.js';
+import { IMAGE_AI_CHOICES, imageAIFrom, type ImageAI } from './gemini/geminiRules.js';
 import { isInside, readRaw, realOr, shrinkHome, writeRaw, zoneText } from './admin/paths.js';
 
 const ME_FIELDS = { name: '이름', callName: '부르는 호칭', org: '소속', job: '직무', devLevel: '개발 경험' } as const;
@@ -38,7 +39,7 @@ export interface SetupApi {
   saveZones(zones: Record<Zone, string>): Promise<{ ok: boolean; message: string; needsRestart: boolean }>;
   checkFolder(zone: Zone, p: string): { ok: boolean; path: string; display: string; exists: boolean; problem?: string };
   save(input: SetupInput): Promise<{ ok: boolean; message: string; needsRestart: boolean }>;
-  saveModels(choice: { rano?: unknown; repoLeader?: unknown }): Promise<{ ok: boolean; message: string }>;
+  saveModels(choice: { rano?: unknown; repoLeader?: unknown; image?: unknown }): Promise<{ ok: boolean; message: string }>;
 }
 
 export function createSetup(config: RanoConfig, memory: MemoryServiceApi): SetupApi {
@@ -195,21 +196,28 @@ export function createSetup(config: RanoConfig, memory: MemoryServiceApi): Setup
 
   /** 설정 화면에서 라노·리더 모델 바꾸기: rano.json models 에 저장하고, 켜진 앱의 설정에도 바로 넣는다.
    *  라노는 다음 차례부터, 리더는 새로 시작하는 과제부터 쓴다(진행 중인 과제는 시작할 때 모델 그대로, leaderSession.ts) */
-  const saveModels = async (choice: { rano?: unknown; repoLeader?: unknown }) => {
+  const saveModels = async (choice: { rano?: unknown; repoLeader?: unknown; image?: unknown }) => {
     const pick = (v: unknown, cur: string) => (v === 'keep' ? cur : modelIdFor(v, cur));
     const next = { rano: pick(choice?.rano, config.models.rano), repoLeader: pick(choice?.repoLeader, config.models.repoLeader) };
     if (!next.rano || !next.repoLeader) return { ok: false, message: '고를 수 없는 모델이에요' };
-    if (next.rano === config.models.rano && next.repoLeader === config.models.repoLeader) return { ok: true, message: '바뀐 모델이 없어요' };
+    // 이미지 만들기 AI (0.9.29): 'gemini' | 'off', 'keep'·없으면 그대로
+    const curImage = imageAIFrom(config.raw);
+    const img = choice?.image === undefined || choice.image === 'keep' ? curImage : (IMAGE_AI_CHOICES as readonly unknown[]).includes(choice.image) ? (choice.image as ImageAI) : null;
+    if (!img) return { ok: false, message: '고를 수 없는 이미지 AI 예요' };
+    if (next.rano === config.models.rano && next.repoLeader === config.models.repoLeader && img === curImage) return { ok: true, message: '바뀐 모델이 없어요' };
     try {
       const raw = await readRaw(config.rootDir);
       const old = raw.models && typeof raw.models === 'object' ? raw.models : {};
       raw.models = { ...old, rano: next.rano, repoLeader: next.repoLeader, member: old.member ?? config.models.member };
+      raw.imageAI = img;
       await writeRaw(config.rootDir, raw);
     } catch {
       return { ok: false, message: '설정 파일을 저장하지 못했어요. 잠시 뒤 다시 해 주세요' };
     }
     config.models.rano = next.rano;
     config.models.repoLeader = next.repoLeader;
+    if (config.raw && typeof config.raw === 'object') (config.raw as { imageAI?: string }).imageAI = img;
+    else config.raw = { imageAI: img };
     return { ok: true, message: '저장했어요. 라노는 다음 말부터, 리더는 새로 시작하는 과제부터 이 모델을 써요. 지금 진행 중인 과제는 원래 모델로 끝까지 해요' };
   };
 
