@@ -16,7 +16,7 @@ export function automationTools(engine: AutomationEngine): SdkMcpToolDefinition<
     [
       '사용자가 "이럴 때마다 이렇게 해 줘", "매일 몇 시에 알려 줘"처럼 때맞춰 되풀이할 일을 말하면, 그 자동 일의 구성안 카드를 대화에 보여 줍니다.',
       '이 도구는 구성안 카드만 만듭니다. 사용자가 카드에서 [넣기]를 누르기 전에는 아무것도 저장되지 않고 실행되지도 않습니다. 자동 일 하나는 계기 하나에 정해진 행동 하나입니다.',
-      `계기(trigger): ${AUTO_TRIGGERS.map((t) => `${t} = ${AUTO_TRIGGER_LABEL[t]}`).join(', ')}. daily 는 time 을 24시간 'HH:MM'(이 맥의 시각)으로 꼭 적어야 하고, 하루 여러 번이면 '09:00,13:00,17:00' 처럼 쉼표로 4개까지 적습니다. 다른 계기에는 time 을 쓰지 않습니다.`,
+      `계기(trigger): ${AUTO_TRIGGERS.map((t) => `${t} = ${AUTO_TRIGGER_LABEL[t]}`).join(', ')}. daily 는 time 을 24시간 'HH:MM'(이 맥의 시각)으로 꼭 적어야 하고, 하루 여러 번이면 '09:00,13:00,17:00' 처럼 쉼표로 4개까지 적습니다. 다른 계기에는 time 을 쓰지 않습니다. 정한 요일에만 하려면("매주 월요일 9시") daily 에 days 를 'mon' · 'mon,thu' 처럼 더합니다(sun~sat, 비우면 매일).`,
       `행동(action): ${AUTO_ACTIONS.map((a) => `${a} = ${AUTO_ACTION_LABEL[a]}`).join(', ')}. text 는 라노에게 보낼 말, 알림 글, 할 일 제목으로 그대로 쓰입니다(200자까지).`,
       `tellRano 는 라노가 일하게 되어 사용량이 들고, 자동 일 하나가 하루 ${TELL_RANO_DAILY_MAX}번까지만 실행됩니다. 단순히 알려 주기만 하면 되는 일에는 phone(휴대폰 알림)이나 todo(할 일 만들기)를 권해 주세요.`,
       'missionId 는 등록된 미션 id 만 됩니다(비우면 모든 미션). daily 에는 missionId 를 쓸 수 없습니다.',
@@ -28,6 +28,7 @@ export function automationTools(engine: AutomationEngine): SdkMcpToolDefinition<
       trigger: z.enum(['report', 'approval', 'workDone', 'daily']).describe('report = 리더 보고 도착, approval = 새 승인 카드, workDone = 업무 끝냄, daily = 매일 정해진 시각'),
       missionId: z.string().optional().describe('한 미션의 일에만 할 때 그 미션 id (비우면 모든 미션, daily 에는 못 씀)'),
       time: z.string().optional().describe("daily 일 때 시각, 24시간 'HH:MM' (예: 09:00). 하루 여러 번이면 쉼표로 4개까지 (예: 09:00,13:00,17:00)"),
+      days: z.string().optional().describe("daily 일 때 정한 요일에만 하려면: 'mon' 또는 'mon,thu' (sun·mon·tue·wed·thu·fri·sat). 비우면 매일"),
       action: z.enum(['tellRano', 'phone', 'todo']).describe('tellRano = 라노에게 말하기(하루 20번까지), phone = 휴대폰 알림, todo = 할 일 만들기'),
       text: z.string().describe('라노에게 보낼 말 / 알림 글 / 할 일 제목 (200자까지)'),
       why: z.string().describe('이 자동 일을 권하는 이유 한 줄'),

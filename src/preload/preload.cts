@@ -456,6 +456,12 @@ const api: RanoApi = {
   ruleInstall(token: string): Promise<any> {
     return ipcRenderer.invoke('rules:install', String(token ?? ''));
   },
+  roleFixApply(token: string): Promise<any> {
+    return ipcRenderer.invoke('rolefix:apply', String(token ?? ''));
+  },
+  roleFixDismiss(token: string): Promise<any> {
+    return ipcRenderer.invoke('rolefix:dismiss', String(token ?? ''));
+  },
   usageSummary(): Promise<UsageSummary> {
     return ipcRenderer.invoke('usage:summary');
   },

@@ -37,6 +37,8 @@ import { widgetTools } from './pieces/widgetTools.js';
 import { AutomationEngine } from './pieces/automationEngine.js';
 import { automationTools } from './pieces/automationTools.js';
 import { RuleService } from './pieces/ruleService.js';
+import { RoleFixService, setRoleFixService } from './pieces/roleFixService.js';
+import { roleFixTools } from './pieces/roleFixTools.js';
 import { ruleTools } from './pieces/ruleTools.js';
 import { redactCommand } from './mission/leaderPermissions.js';
 import { today, zoneText } from './admin/paths.js';
@@ -205,6 +207,9 @@ async function boot() {
     emit,
   });
   ruleService = rules;
+  // 요령 고침안 (0.9.33): 역할 글 본문·팀 표를 고치자는 안을 대화 카드로. 사용자가 [반영]을 눌러야 고친다
+  const roleFixes = new RoleFixService({ config: () => config, emit });
+  setRoleFixService(roleFixes);
   const applyTimer = setInterval(() => {
     for (const id of [...pendingApply]) {
       try {
@@ -375,7 +380,7 @@ async function boot() {
       ]
         .filter(Boolean)
         .join('\n\n'),
-    orgMcp: createOrgMcpServer(org, emit, config, [...widgetTools(widgetStore), ...automationTools(autos), ...ruleTools(rules)]),
+    orgMcp: createOrgMcpServer(org, emit, config, [...widgetTools(widgetStore), ...automationTools(autos), ...ruleTools(rules), ...roleFixTools(roleFixes)]),
   });
   const rano = session;
   autos.start(); // 매일 정해진 시각의 일: 30초마다 때가 됐는지 본다(맥이 깨어나면 그날 것을 한 번)
@@ -755,6 +760,8 @@ async function boot() {
   ipcMain.handle('rules:remove', (_e, id: unknown, kind: unknown, name: unknown) => rules.remove(String(id ?? ''), kind === 'deny' ? 'deny' : 'ask', String(name ?? '')));
   ipcMain.handle('rules:shape', (_e, id: unknown, key: unknown, on: unknown) => rules.setShape(String(id ?? ''), String(key ?? ''), on === true));
   ipcMain.handle('rules:install', (_e, t: unknown) => rules.install(String(t ?? '')));
+  ipcMain.handle('rolefix:apply', (_e, t: unknown) => roleFixes.apply(String(t ?? '')));
+  ipcMain.handle('rolefix:dismiss', (_e, t: unknown) => roleFixes.dismiss(String(t ?? '')));
   // 맞춤 조각 ② 때맞춰 하는 일
   ipcMain.handle('automations:list', () => autos.list());
   ipcMain.handle('automations:install', (_e, t: unknown) => autos.install(String(t ?? '')));

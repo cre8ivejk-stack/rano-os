@@ -193,6 +193,8 @@ const TOOL_LABELS: Record<string, string> = {
   automations_show: '때맞춰 하는 일 읽는 중',
   propose_rule: '승인 규칙 구성안 만드는 중',
   rules_show: '승인 규칙 읽는 중',
+  propose_role_fix: '요령 고침안 만드는 중',
+  role_text_show: '역할 글·팀 표 읽는 중',
 };
 
 export function toolLabel(name: string): string {

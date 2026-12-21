@@ -151,6 +151,8 @@ export function loadConfig(rootDir: string = defaultRootDir()): RanoConfig {
         stagePolicy: m.stagePolicy === 'approval' ? 'approval' : 'readOnly',
         directWriteDirs: (m.directWriteDirs ?? []).map(resolve),
         trustRepo: m.stagePolicy === 'approval' && m.trustRepo === true,
+        screenShots: m.stagePolicy === 'approval' && m.trustRepo === true && m.screenShots === true,
+        webResearch: m.webResearch === true,
         dbRead:
           m.stagePolicy === 'approval' && m.trustRepo === true && m.dbRead && typeof m.dbRead.tool === 'string' && Array.isArray(m.dbRead.apps)
             ? {

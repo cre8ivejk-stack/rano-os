@@ -46,7 +46,7 @@ const plain: MissionConfig = {
   directWriteDirs: [],
   connectors: ['pg'],
 };
-const trusted: MissionConfig = { ...plain, trustRepo: true, dbRead: { tool: 'mcp__pg__run_app_command', apps: ['db-app'] } };
+const trusted: MissionConfig = { ...plain, trustRepo: true, screenShots: true, dbRead: { tool: 'mcp__pg__run_app_command', apps: ['db-app'] } };
 const config = {
   rootDir: RANO,
   authMethod: 'max',
@@ -187,6 +187,11 @@ const CALLS: Call[] = [
   { name: '이 맥 화면 읽기', shape: 'local-curl', tool: 'Bash', input: sh('curl -s http://localhost:3000/lab'), expect: 'allow' },
   { name: '승인한 사이트 다시 읽기', shape: 'site-reread', tool: 'Bash', input: sh('curl -s https://docs.example.com/b'), prep: approveSite, expect: 'allow' },
   { name: '파일 이름 찾기', shape: 'mdfind-name', tool: 'Bash', input: sh('mdfind -name report'), expect: 'allow' },
+  { name: '돌고 있는 작업 확인', shape: 'proc-check', tool: 'Bash', input: sh('pgrep -fl drive.swift'), expect: 'allow' },
+  { name: '잠자기 막기', shape: 'keep-awake', tool: 'Bash', input: sh('caffeinate -dimsu -t 600'), expect: 'allow' },
+  { name: '전원 상태 보기', shape: 'keep-awake', tool: 'Bash', input: sh('pmset -g assertions'), expect: 'allow' },
+  { name: '그림 자르기', shape: 'image-crop', tool: 'Bash', input: sh(`sips -c 10 10 ${TMP}/a.png --out ${TMP}/b.png`), expect: 'allow' },
+  { name: '화면 찍기', shape: 'screen-shot', tool: 'Bash', input: sh(`screencapture -x -R0,0,100,100 ${TMP}/shot.png`), expect: 'allow' },
   { name: '가상 환경 파이썬', shape: 'venv-python', tool: 'Bash', input: sh('.venv/bin/python scripts/tool.py'), expect: 'allow' },
   { name: '앱에 딸린 파이썬', shape: 'app-python', tool: 'Bash', input: sh(`${RANO}/tools/python/bin/python3 scripts/tool.py`), expect: 'allow' },
   { name: '연결 상태 보기', shape: 'connector-status', tool: 'mcp__pg__get_app_deploy_status', input: { app: 'a' }, expect: 'allow' },

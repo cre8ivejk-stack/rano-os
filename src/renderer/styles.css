@@ -1539,3 +1539,7 @@ button.work-chip:hover { border-color: var(--wc); }
 .ru-add-row .ru-pattern { flex: 2 1 200px; min-width: 160px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .ru-shapes { border-top: 1px dashed var(--line); padding-top: 8px; }
 .ru-shape-hint { margin-left: 24px; }
+
+/* 요령 고침안 카드 (0.9.33) */
+.rf-proposal .rf-actions { display: flex; gap: 8px; margin-top: 10px; }
+.rf-proposal details { margin-top: 8px; }

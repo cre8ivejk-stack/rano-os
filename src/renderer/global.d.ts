@@ -106,7 +106,8 @@ type RanoUiEvent =
   | { kind: 'automations'; items: AutomationView[] }
   | { kind: 'automationProposal'; proposal: AutomationProposal; at: string }
   | { kind: 'rules'; items: MissionRulesView[] }
-  | { kind: 'ruleProposal'; proposal: RuleProposal; at: string };
+  | { kind: 'ruleProposal'; proposal: RuleProposal; at: string }
+  | { kind: 'roleFixProposal'; proposal: RoleFixProposal; at: string };
 
 // ---------- 맞춤 조각 ② 때맞춰 하는 일 (0.9.24) ----------
 // 계기 하나에 정해진 행동 하나. 코드가 아닌 설정 글이고, 행동은 앱이 정한 세 가지뿐이다.
@@ -169,6 +170,20 @@ interface MissionRulesView {
   deny: UserRule[];
   shapes: { key: string; label: string; hint: string; on: boolean }[]; // 묻지 않는 꼴 (on=지금처럼 묻지 않음, off=다시 물음)
   pending?: string; // 도는 과제가 있어 끝난 뒤 반영될 때의 안내
+}
+/** 요령 고침안 (대화 카드): 역할 글 본문·팀 표를 고치자는 안 (0.9.33) */
+interface RoleFixProposal {
+  token: string;
+  missionId: string;
+  missionName: string;
+  target: string;
+  targetLabel: string;
+  sharedWith: string[];
+  before: string;
+  after: string;
+  why: string;
+  evidence: string;
+  from: 'rano' | 'leader';
 }
 /** 라노가 만든 승인 규칙 구성안 (대화 카드). 조이는 쪽만 제안할 수 있다 */
 interface RuleProposal {
@@ -615,6 +630,8 @@ interface RanoApi {
   ruleRemove(missionId: string, kind: 'ask' | 'deny', name: string): Promise<{ ok: boolean; message: string }>;
   ruleShape(missionId: string, key: string, on: boolean): Promise<{ ok: boolean; message: string }>; // 묻지 않는 꼴 켜고 끄기
   ruleInstall(token: string): Promise<{ ok: boolean; message: string }>; // 구성안 카드의 [넣기]
+  roleFixApply(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [반영]
+  roleFixDismiss(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [버리기]
   toolsInstall(kind?: 'docs' | 'browser'): Promise<{ ok: boolean; message: string }>;
   usageSummary(): Promise<UsageSummary>;
   search(query: string): Promise<SearchHit[]>;

@@ -29,7 +29,7 @@ import { interruptedReport, isAloneTask, taskTitle, todayLine } from './taskText
 import { PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { createLeaderMcpServer, describePastReports } from './leaderTools.js';
 import { buildLeaderMaterial, buildLeaderSystemPrompt, CODE_MAP_FILE, codeMapText, HANDOFF_FILE, readLeaderContext } from './leaderPrompt.js';
-import { APPROVAL_STAGE_TOOLS, loadRoles, READ_ONLY_TOOLS } from './roles.js';
+import { APPROVAL_STAGE_TOOLS, loadRoles, READ_ONLY_TOOLS, WEB_NOTE, WEB_TOOLS } from './roles.js';
 import { fileNoteForLeader, shareWithMission } from '../engine/attachments.js';
 import { fetchPlanLimits, recordLimit, recordResult } from '../engine/usage.js';
 import { roleSkills, skillCatalog } from '../skills/skills.js';
@@ -520,7 +520,7 @@ export class MissionLeader implements MissionLeaderApi {
     const imageBlock = imageOn
       ? `\n\n## 이미지 만들기 (Gemini)\n- 일하다가 그림(표지·배너·삽화·아이콘·사진 같은 그림)이 필요하면 mcp__${LEADER_MCP_NAME}__make_image 도구로 만든다. 사용자가 구독 중인 구글 Gemini 로 만들고, 이 과제의 시안 폴더에 저장된다(승인 없음, 추가 요금 없음).\n- 글·코드·문서·조사는 지금처럼 직접 한다. 그림을 SVG·HTML 로 직접 그리지 않는다(도형·도표·화면 와이어프레임은 예외).\n- 팀원에게 그림이 필요한 일을 맡길 때는 "make_image 도구로 만들 것"이라고 지시에 적는다. 만든 그림 파일 이름은 보고에 적는다.`
       : '';
-    const systemPrompt = buildLeaderSystemPrompt({ ...ctx, tmpDir }) + (mission.stagePolicy === 'approval' ? skillCatalog([], true) : '') + connBlock + downBlock + imageBlock;
+    const systemPrompt = buildLeaderSystemPrompt({ ...ctx, tmpDir }) + (mission.stagePolicy === 'approval' ? skillCatalog([], true) : '') + (mission.webResearch ? WEB_NOTE : '') + connBlock + downBlock + imageBlock;
 
     // 팀원도 같은 규칙을 따르도록 역할 프롬프트 끝에 규칙 파일을 붙인다(설정 파일은 불러오지 않으므로)
     const rulesBlock = ctx.rules.map((r) => `### ${r.file}\n${r.content.trim()}`).join('\n\n');
@@ -566,7 +566,7 @@ export class MissionLeader implements MissionLeaderApi {
       additionalDirectories: [...mission.readonlyRefs, mission.home],
       systemPrompt,
       // 2단계(readOnly): 읽기 + 팀원 호출. 3단계(approval): 쓰기·명령도 열되 모두 문지기(훅·canUseTool)를 거친다
-      tools: approvalStage ? [...APPROVAL_STAGE_TOOLS, SUBAGENT_TOOL] : [...READ_ONLY_TOOLS, SUBAGENT_TOOL],
+      tools: [...(approvalStage ? APPROVAL_STAGE_TOOLS : READ_ONLY_TOOLS), SUBAGENT_TOOL, ...(mission.webResearch ? WEB_TOOLS : [])],
       agents: roles,
       mcpServers: { ...live.servers, ...(leaderMcp ? { [LEADER_MCP_NAME]: leaderMcp } : {}) },
       abortController: abort,

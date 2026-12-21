@@ -16,7 +16,7 @@ export const AUTO_TRIGGER_LABEL: Record<AutoTrigger, string> = {
   report: '리더 보고가 도착하면',
   approval: '새 승인 카드가 올라오면',
   workDone: '업무를 끝내면',
-  daily: '매일 정해진 시각에',
+  daily: '정해진 시각에(매일 또는 정한 요일)',
 };
 export const AUTO_ACTION_LABEL: Record<AutoAction, string> = {
   tellRano: '라노에게 정해 둔 말 하기',
@@ -100,6 +100,38 @@ export function parseTimes(v: unknown): string[] | null {
   return [...out].sort();
 }
 
+// ---------- 요일 고르기 (0.9.33, 2026-12-21 사용자 결정: "매주 월요일 9시"처럼 정한 요일에만) ----------
+const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const DAY_LABEL: Record<string, string> = { sun: '일', mon: '월', tue: '화', wed: '수', thu: '목', fri: '금', sat: '토' };
+const DAY_ALIAS: Record<string, string> = { 일: 'sun', 월: 'mon', 화: 'tue', 수: 'wed', 목: 'thu', 금: 'fri', 토: 'sat' };
+
+/** 요일을 쉼표로 적은 글('mon', 'mon,thu', '월,목', '월요일')을 읽어요. 일요일부터 순서를 맞추고 겹친 것은 하나로. 틀리면 null */
+export function parseDays(v: unknown): string[] | null {
+  if (typeof v !== 'string') return null;
+  const parts = v.split(/[,，\s]+/).filter(Boolean);
+  if (!parts.length) return null;
+  const out = new Set<string>();
+  for (const raw of parts) {
+    const p = raw.toLowerCase().replace(/요일$/, '');
+    const key = (DAY_KEYS as readonly string[]).includes(p.slice(0, 3)) && /^[a-z]{3,9}$/.test(p) ? p.slice(0, 3) : DAY_ALIAS[p];
+    if (!key) return null;
+    out.add(key);
+  }
+  return DAY_KEYS.filter((d) => out.has(d));
+}
+
+/** 오늘이 이 자동 일을 하는 요일인지. 요일을 정하지 않았으면 매일 */
+export function onDay(spec: AutomationSpec, now: Date): boolean {
+  const days = spec?.days ? parseDays(spec.days) : null;
+  return !days || days.includes(DAY_KEYS[now.getDay()]);
+}
+
+function daysShown(spec: AutomationSpec): string {
+  const days = spec?.days ? parseDays(spec.days) : null;
+  if (!days || days.length === 7) return '매일';
+  return `매주 ${days.map((d) => DAY_LABEL[d]).join('·')}요일`;
+}
+
 /** 사용자가 정할 수 있는 칸만 검사해서 깨끗하게 만들어요. missionIds 가 null 이면 미션이 있는지는 보지 않아요 */
 function cleanBody(input: unknown, missionIds: string[] | null): { ok: true; body: Body } | { ok: false; message: string } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('자동 일 설정을 읽지 못했어요. 이름, 계기, 행동, 글을 적어 주세요.');
@@ -130,8 +162,14 @@ function cleanBody(input: unknown, missionIds: string[] | null): { ok: true; bod
     const times = parseTimes(o.time);
     if (!times) return fail(`시각(time)은 24시간으로 '09:00', '18:30' 처럼 적어 주세요. 하루 여러 번이면 '09:00,13:00,17:00' 처럼 쉼표로 ${MAX_DAILY_TIMES}개까지 적을 수 있어요.`);
     body.time = times.join(',');
+    if (given(o.days)) {
+      const days = parseDays(o.days);
+      if (!days) return fail("요일(days)은 'mon', 'mon,thu' 처럼 sun·mon·tue·wed·thu·fri·sat 가운데서 쉼표로 적어 주세요. 매일이면 days 를 빼 주세요.");
+      if (days.length < 7) body.days = days.join(',');
+    }
   } else {
     if (given(o.time)) return fail('시각(time)은 매일 하는 일(daily)에만 쓸 수 있어요. time 을 빼 주세요.');
+    if (given(o.days)) return fail('요일(days)은 정해진 시각에 하는 일(daily)에만 쓸 수 있어요. days 를 빼 주세요.');
     if (given(o.missionId)) {
       const missionId = oneLine(o.missionId);
       if (!missionId || (missionIds && !missionIds.includes(missionId))) {
@@ -191,6 +229,7 @@ export function localDay(now: Date): string {
 /** 오늘 이미 지난 시각 가운데 가장 늦은 것. 아직 첫 시각 전이면 null */
 export function dueSlot(spec: AutomationSpec, now: Date): string | null {
   if (!spec || spec.trigger !== 'daily') return null;
+  if (!onDay(spec, now)) return null; // 정한 요일이 아니면 오늘은 하지 않아요
   const times = parseTimes(spec.time);
   if (!times) return null;
   const cur = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
@@ -229,7 +268,7 @@ function contextLine(spec: AutomationSpec, ev: AutoEvent | { kind: 'daily' }): s
     case 'workDone':
       return `(계기: 업무 끝남 — ${cut(oneLine(ev.title), MAX_CONTEXT)})`;
     default:
-      return `(계기: 매일 ${timesShown(spec)})`.replace(' )', ')');
+      return `(계기: ${daysShown(spec)} ${timesShown(spec)})`.replace(' )', ')');
   }
 }
 
@@ -263,7 +302,7 @@ export function describeWhen(spec: AutomationSpec, missionName?: string): string
     case 'workDone':
       return name ? `미션 '${name}'의 업무를 끝내면` : '업무를 끝내면';
     default:
-      return `매일 ${timesShown(spec)} 에`.replace('  ', ' ');
+      return `${daysShown(spec)} ${timesShown(spec)} 에`.replace('  ', ' ');
   }
 }
 

@@ -231,6 +231,8 @@ export interface MissionConfig {
   directWriteDirs: string[]; // 3단계: 승인 없이 바로 쓸 수 있는 폴더(절대 경로). 비어 있으면 모든 쓰기가 승인함 (2026-11-04 사용자 결정: 비움)
   trustRepo?: boolean; // 믿는 미션: 작업 리포 안 고치기·시험·아는 명령·폴더 안 스크립트 파일 실행은 승인 없이(모르는 프로그램·명령 글 속 코드·설치는 승인함, 스크립트 파일 안 동작은 앱이 못 봄). 커밋·push·삭제·DB·배포·리포 밖·인터넷 전송은 그대로 승인함 (stagePolicy approval 일 때만)
   dbRead?: { tool: string; apps: string[]; appField?: string; commandField?: string }; // 믿는 미션에서 운영 DB 읽기 조회를 바로 하는 외부 연결 도구·앱 (2026-11-12 사용자 결정). 정해진 꼴의 psql 읽기만
+  screenShots?: boolean; // 믿는 미션에서 화면 찍기(screencapture → 작업·시안·임시 폴더)를 묻지 않는다. 화면을 다루는 미션만 켠다 (2026-12-21 사용자 결정)
+  webResearch?: boolean; // 조사 미션: 리더·팀원이 웹 검색(WebSearch)과 웹 페이지 읽기(WebFetch)를 승인 카드 없이 쓴다. 읽기만 하는 미션에도 켤 수 있다 (2026-12-21 사용자 결정)
   approvalRules?: MissionApprovalRules; // 맞춤 조각 ③: 더 조이는 규칙과, 다시 묻게 끈 꼴 (2026-12-08 사용자 결정). 차단 목록·기존 판단을 풀 수 없다
   // rano.json 에 archived: true 인 미션은 loadConfig 가 config.missions 에서 뺀다(현황판·리더 없음). 조직 화면은 원본에서 읽는다.
 }
@@ -397,6 +399,7 @@ export interface AutomationSpec {
   trigger: AutoTrigger;
   missionId?: string; // 한 미션의 일에만 (daily 에는 못 씀)
   time?: string; // daily 일 때 'HH:MM' (이 맥의 시각). 하루 여러 번이면 쉼표로 4개까지 'HH:MM,HH:MM'
+  days?: string; // daily 일 때 정한 요일에만: 'mon' · 'mon,thu' (sun~sat). 없으면 매일 (0.9.33)
   action: AutoAction;
   text: string; // 라노에게 보낼 말 / 알림 글 / 할 일 제목 (200자)
   on: boolean;
@@ -447,6 +450,20 @@ export interface MissionRulesView {
   pending?: string; // 도는 과제가 있어 끝난 뒤 반영될 때의 안내
 }
 /** 라노가 만든 승인 규칙 구성안 (대화 카드). 조이는 쪽만 제안할 수 있다 */
+/** 요령 고침안 (대화 카드): 역할 글 본문·팀 표를 고치자는 안. [반영]을 누르기 전에는 아무것도 고치지 않는다 (0.9.33) */
+export interface RoleFixProposal {
+  token: string;
+  missionId: string;
+  missionName: string;
+  target: string; // 'team' 또는 역할 이름
+  targetLabel: string; // '팀 표' · '역할 글: 이름'
+  sharedWith: string[]; // 같은 역할 글을 쓰는 다른 미션 이름(함께 바뀐다)
+  before: string; // 지금 글 전체
+  after: string; // 고친 뒤 글 전체
+  why: string;
+  evidence: string; // 근거: 어느 과제의 어떤 말·걸림
+  from: 'rano' | 'leader';
+}
 export interface RuleProposal {
   token: string;
   missionId: string;
@@ -492,7 +509,8 @@ export type RanoUiEvent =
   | { kind: 'automations'; items: AutomationView[] }
   | { kind: 'automationProposal'; proposal: AutomationProposal; at: string }
   | { kind: 'rules'; items: MissionRulesView[] }
-  | { kind: 'ruleProposal'; proposal: RuleProposal; at: string };
+  | { kind: 'ruleProposal'; proposal: RuleProposal; at: string }
+  | { kind: 'roleFixProposal'; proposal: RoleFixProposal; at: string }; // 요령 고침안 카드 (0.9.33)
 
 // ---------- IPC 채널 이름 (preload 는 샌드박스라 이 파일을 불러올 수 없으니 같은 문자열을 그대로 적는다) ----------
 export const IPC = {
@@ -679,6 +697,8 @@ export interface RanoApi {
   ruleRemove(missionId: string, kind: 'ask' | 'deny', name: string): Promise<{ ok: boolean; message: string }>;
   ruleShape(missionId: string, key: string, on: boolean): Promise<{ ok: boolean; message: string }>; // 묻지 않는 꼴 켜고 끄기
   ruleInstall(token: string): Promise<{ ok: boolean; message: string }>; // 구성안 카드의 [넣기]
+  roleFixApply(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [반영]
+  roleFixDismiss(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [버리기]
   toolsInstall(kind?: 'docs' | 'browser'): Promise<{ ok: boolean; message: string }>;
   usageSummary(): Promise<UsageSummary>;
   search(query: string): Promise<SearchHit[]>;

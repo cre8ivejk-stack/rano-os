@@ -6,6 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { LEADER_MCP_NAME, MEMBER_MODEL_LABEL, type MemberModel, type ApprovalQueueApi, type BundleFile, type DecisionItem, type MissionConfig, type MissionTrackerApi, type TaskOutput } from '../../shared/types.js';
+import { roleFixService } from '../pieces/roleFixService.js';
 import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RUN_PLAN_KINDS, MSG_ALONE, redactCommand, maskLineSoft, type CommandGrant, type LeaderGuard } from './leaderPermissions.js';
 import { checkPreviewFile, PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { englishFields, koreanRetryMessage } from './koreanCheck.js';
@@ -892,9 +893,48 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
       )
     : null;
 
+  // 요령 고침안 (0.9.33): 같은 걸림이 되풀이될 때 역할 글 본문·팀 표를 고치자는 안을 대화 카드로 낸다. 승인함에 쌓지 않고, 리더는 답을 기다리지 않는다
+  const proposeRoleFix = tool(
+    'propose_role_fix',
+    [
+      '일하는 방식을 적은 글(이 미션 역할 글의 본문, 팀 표)을 고치자는 "요령 고침안" 카드를 사용자 대화에 냅니다. 사용자가 카드에서 [반영]을 눌러야 글이 바뀌고, 다음 과제부터 적용됩니다. 답을 기다리지 말고 바로 보고를 이어 가세요.',
+      '언제: 과제를 끝내고 보고하기 직전에만, 그리고 이번 과제에서 걸린 일(막힘·반려·돌려보냄·사용자의 수정 요청·같은 일을 두 번 함)이 지난 과제에도 있었을 때만 냅니다. past_reports 로 지난 보고를 찾아 확인하고, 미션 기억의 고침안-기록.md 에 "버림"으로 적힌 것과 같은 안은 내지 않습니다. 처음 겪은 걸림은 보고에만 적습니다.',
+      '한 과제에 한 장까지입니다. 가장 효과가 큰 것 하나만 고르세요.',
+      'target: team(팀 표) 또는 이 미션의 역할 이름. newText 를 비우고 부르면 지금 글을 돌려주니, 먼저 그렇게 읽은 뒤 그 글을 고친 "전체"를 newText 에 넣어 다시 부릅니다. 역할 글은 본문만 넣습니다(맨 위 --- 사이의 이름·도구·모델 줄은 앱이 그대로 둡니다).',
+      '고침은 작게: 걸림을 없애는 문장 몇 줄만 더하거나 바꾸고, 나머지 글은 그대로 둡니다. 승인·권한을 풀라는 말, 비밀 값, 특정 과제에만 맞는 내용은 넣지 않습니다(앱의 승인 규칙은 이 글로 바뀌지 않습니다).',
+      'why 는 무엇이 좋아지는지 한두 문장, evidence 는 근거(어느 과제에서 어떤 걸림이 몇 번 있었는지)를 쉬운 한국어로 적습니다.',
+    ].join('\n'),
+    {
+      target: z.string().describe('team 또는 이 미션의 역할 이름'),
+      newText: z.string().optional().describe('고친 뒤의 글 전체(역할은 본문만). 비우면 지금 글을 돌려줍니다'),
+      why: z.string().optional().describe('무엇이 좋아지는지 한두 문장'),
+      evidence: z.string().optional().describe('근거: 어느 과제에서 어떤 걸림이 있었는지'),
+    },
+    async (args) => {
+      const svc = roleFixService();
+      if (!svc) return text('지금은 고침안을 낼 수 없어요. 보고에 "고치면 좋을 점"으로 적어 주세요.', true);
+      const target = String(args.target ?? '').trim();
+      if (!String(args.newText ?? '').trim()) {
+        const r = svc.show(mission.id, target);
+        return text(r.message, !r.ok);
+      }
+      const task = guard.currentTask();
+      if (!task) return text('진행 중인 과제가 없어 고침안을 낼 수 없어요.', true);
+      if (guard.isAlone(task.id)) return text('혼자 끝내기 과제에서는 카드를 만들지 않아요. 보고에 "고치면 좋을 점"으로 적어 주세요.', true);
+      const r = svc.propose({ missionId: mission.id, target, newText: String(args.newText), why: String(args.why ?? ''), evidence: String(args.evidence ?? ''), from: 'leader', taskId: task.id });
+      if (!r.ok) return text(`고침안을 내지 못했어요. ${r.message}`, true);
+      try {
+        deps.tracker?.activity('리포 리더', `요령 고침안을 냈어요: ${r.proposal.targetLabel}`);
+      } catch {
+        // 무시
+      }
+      return text(`고침안 카드를 사용자 대화에 냈어요(${r.proposal.targetLabel}). 아직 고쳐지지 않았고, 사용자가 [반영]을 눌러야 다음 과제부터 적용돼요. 기다리지 말고 보고를 이어 가세요. 보고 끝에 "요령 고침안을 한 장 냈다"고 한 줄 적어 주세요.`);
+    },
+  );
+
   return createSdkMcpServer({
     name: LEADER_MCP_NAME,
     version: '0.1.0',
-    tools: [requestApproval, proposeChanges, proposeCommands, proposeRelease, workSolo, pastReports, checkLater, ...(makeImage ? [makeImage] : [])],
+    tools: [requestApproval, proposeChanges, proposeCommands, proposeRelease, workSolo, pastReports, checkLater, proposeRoleFix, ...(makeImage ? [makeImage] : [])],
   });
 }

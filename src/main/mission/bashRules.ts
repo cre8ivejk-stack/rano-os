@@ -41,6 +41,7 @@ export interface BashDecision {
   // ---- 믿는 미션·동시 작업 판단용 (2026-11-15) ----
   runs?: BashRun[]; // 앱이 따로 분류하지 못한 프로그램 실행(해석기·스크립트·npm 류·모르는 프로그램). 믿는 미션에서 "아는 명령"인지 다시 본다
   gitWide?: string[]; // 작업 폴더 전체를 바꿀 수 있는 git 명령(stash·checkout·switch·reset·restore·pull·rebase·merge·clean 등)
+  cwdOutside?: string[]; // "작업 대상 폴더 밖에서 실행"으로 본 실행 위치들. 믿는 미션은 모두 시안·임시 폴더 안이면 넘어간다 (0.9.33)
 }
 
 /** 판단이 필요한 프로그램 실행 하나 */
@@ -486,7 +487,7 @@ export function tokenize(cmd: string): Tokenized {
             ok = false;
             break;
           }
-          subs.push(cmd.slice(j + 2, end));
+          if (!pureArith(cmd.slice(j + 2, end))) subs.push(cmd.slice(j + 2, end));
           buf += cmd.slice(j, end + 1);
           curSubst = true;
           j = end + 1;
@@ -519,7 +520,7 @@ export function tokenize(cmd: string): Tokenized {
         ok = false;
         break;
       }
-      subs.push(cmd.slice(i + 2, end));
+      if (!pureArith(cmd.slice(i + 2, end))) subs.push(cmd.slice(i + 2, end));
       cur += cmd.slice(i, end + 1);
       curSubst = true; // 명령 결과가 단어가 되므로 경로를 알 수 없다
       has = true;
@@ -584,6 +585,15 @@ export function tokenize(cmd: string): Tokenized {
   }
   push();
   return { tokens, subs, ok, heredoc };
+}
+
+/**
+ * $(( … )) 안이 숫자·변수 이름을 셈 기호(+ - * %)로 이은 것뿐인지(n=$((n+1)) 같은 횟수 세기). 그러면 명령이 아니라 셈이다 (0.9.33).
+ * 낱말이 띄어쓰기로 나란히 놓이거나, 나눗셈·경로 글자(/)가 있거나, 옵션처럼 보이는 꼴(띄운 뒤 -글자)이면 명령으로 보고 그대로 검사한다
+ */
+export function pureArith(inner: string): boolean {
+  if (/\s[-+][A-Za-z_]/.test(inner)) return false;
+  return /^\(\s*\$?[A-Za-z0-9_]+(\s*[-+*%]\s*\$?[A-Za-z0-9_]+)*\s*\)$/.test(inner);
 }
 
 function matchParen(s: string, openIdx: number): number {
@@ -825,7 +835,7 @@ const assignValue = (w: string): string => w.slice((ASSIGN_RE.exec(w)?.[0].lengt
 
 /** Bash 명령 하나(여러 개 이어 쓴 것 포함)를 분류한다. */
 export function classifyBash(command: string, ctx: BashContext): BashDecision {
-  const out: BashDecision = { decision: 'allow', reasons: [], blockedPaths: [], writePaths: [], linkSources: [], risks: [], programs: [], runs: [], gitWide: [] };
+  const out: BashDecision = { decision: 'allow', reasons: [], blockedPaths: [], writePaths: [], linkSources: [], risks: [], programs: [], runs: [], gitWide: [], cwdOutside: [] };
   let level: BashKind | 'allow' = 'allow';
   let curName: string | undefined; // 지금 보는 명령의 프로그램 이름(제목용)
   /** 위험 종류 표시 더하기(같은 종류·프로그램이면 대상만 합친다) */
@@ -952,6 +962,7 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
       const seg: Segment = { ...rawSeg, words: [], quoted: [], flags: [] };
       const head = rawSeg.words.find((w, idx) => !SHELL_KEYWORDS.has(w) && !isAssign(w) && idx >= 0);
       const showsOnly = head === 'echo' || head === 'printf';
+      const testOnly = (head === '[' || head === 'test') && rawSeg.redirOut.length === 0 && rawSeg.redirIn.length === 0;
       if (head === 'read')
         for (const w of rawSeg.words.slice(rawSeg.words.indexOf('read') + 1)) {
           if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(w)) continue;
@@ -964,7 +975,8 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
         // read 로 담은 변수(앞 명령 출력)는 echo·printf 로 보여 주기만 하면 괜찮다(경로로 쓰면 알 수 없음)
         const onlyReadVars = showsOnly && !f.expand && !!f.vars?.length && f.vars.every((v) => readVars.has(v) || SAFE_VARS.has(v));
         const vals = onlyReadVars ? [w] : f.vars?.length || f.expand ? expandWord(w, f) : [w];
-        if (!vals || (f.subst && !showsOnly && !(isAssign(w) && idx === 0))) unknownVar = true;
+        // [ … ] · test 는 값을 견주기만 하고 파일 내용을 읽거나 쓰지 않는다. 치환·모르는 변수가 있어도 경로 걱정이 없다(치환 안의 명령은 따로 검사) (0.9.33)
+        if ((!vals || (f.subst && !showsOnly && !(isAssign(w) && idx === 0))) && !testOnly) unknownVar = true;
         const fromGlob = !!f.vars?.some((v) => globVars.has(v));
         for (const v of vals ?? [w]) {
           seg.words.push(v);
@@ -1602,6 +1614,7 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
     curName = undefined;
     if (!roots.some((t) => within(cwd, t)) || !roots.some((t) => within(startCwd, t))) {
       bump('command', '작업 대상 폴더 밖에서 실행');
+      for (const d of [cwd, startCwd]) if (!roots.some((t) => within(d, t)) && !out.cwdOutside!.includes(d)) out.cwdOutside!.push(d);
     }
   };
 

@@ -562,6 +562,26 @@ function agentCallInput(input: Record<string, unknown>, role: string, model?: Me
   };
 }
 
+/**
+ * 조사 미션(webResearch)의 웹 도구 판단. 웹 도구가 아니거나 조사 미션이 아니면 null(평소 판단으로).
+ * 웹 검색은 그대로, 웹 페이지 읽기는 http·https 주소만. 주소에 로그인 정보(user:pass@)를 붙인 꼴은 막는다
+ */
+export function decideWebTool(mission: MissionConfig, toolName: string, input: Record<string, unknown>): StageDecision | null {
+  if (toolName !== 'WebSearch' && toolName !== 'WebFetch') return null;
+  if (!mission.webResearch) return null;
+  if (toolName === 'WebSearch') return { type: 'allow', reason: '조사 미션: 웹 검색' };
+  const url = typeof input.url === 'string' ? input.url.trim() : '';
+  let u: URL | null = null;
+  try {
+    u = new URL(url);
+  } catch {
+    u = null;
+  }
+  if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { type: 'deny', reason: `조사 미션: 웹 주소가 아님(${clip(url, 80)})`, message: '웹 페이지 읽기는 http·https 주소만 돼요.' };
+  if (u.username || u.password) return { type: 'deny', reason: '조사 미션: 주소에 로그인 정보가 붙음', message: '주소에 로그인 정보(아이디·비밀번호)를 붙여 읽을 수 없어요.' };
+  return { type: 'allow', reason: `조사 미션: 웹 페이지 읽기(${u.host})` };
+}
+
 /** 2단계(readOnly) 판단. 리더·팀원 공통. */
 export function decideLeaderTool(
   config: RanoConfig,
@@ -1307,6 +1327,8 @@ function venvPython(abs: string, roots: string[]): boolean {
 let createdNow: string[] = [];
 /** 이번 판단에서 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). trustedBashProblem 이 판단하는 동안만 채우고 끝나면 비운다. 비어 있으면 지금까지와 같다 */
 let offNow: ReadonlySet<string> = NO_OFF;
+/** 지금 판단하는 미션이 화면 찍기를 묻지 않게 켜 둔 미션인지(trustedBashProblem 이 넣어 준다) (0.9.33) */
+let screenNow = false;
 
 /**
  * 믿는 미션에서 이 프로그램 실행을 바로 해도 되는지. 괜찮으면 null, 아니면 쉬운 말 이유.
@@ -1534,6 +1556,59 @@ export function trustedRunProblem(run: BashRun, roots: string[], allowed: string
     const rest = args.filter((a, k) => !(a === '-name' || args[k - 1] === '-name' || a === '-count' || a === '-0'));
     return args.includes('-name') && rest.length === 0 ? null : 'mdfind 로 파일 내용·속성 찾기';
   }
+  // ---- 0.9.33 (2026-12-21 사용자 결정: 승인 카드 줄이기). 12/8~12/17 카드 161장 가운데 반려 없이 되풀이된 꼴 ----
+  // 돌고 있는 작업 이름 확인(pgrep -fl 이름): 프로세스 번호와 명령 줄만 보여 준다(ps 와 같은 정도). 끄지는 않는다
+  if (name === 'pgrep' && !offNow.has('proc-check')) {
+    const words = args.filter((a) => !/^-[flxanoi]+$/.test(a));
+    return words.length === 1 && !words[0].startsWith('-') ? null : 'pgrep 에 앱이 모르는 옵션';
+  }
+  // 맥 잠자기 막기(caffeinate -dimsu -t 초): 정한 시간 동안만. 다른 명령을 감싸 돌리거나(-w 번호 포함) 시간 없이 계속 켜 두는 꼴은 묻는다
+  if (name === 'caffeinate' && !offNow.has('keep-awake')) {
+    let secs = 0;
+    for (let k = 0; k < args.length; k++) {
+      if (/^-[dimsu]+$/.test(args[k])) continue;
+      if (args[k] === '-t' && /^\d{1,6}$/.test(args[k + 1] ?? '')) secs = Number(args[++k]);
+      else return 'caffeinate 로 다른 명령을 감싸 돌리거나 앱이 모르는 옵션';
+    }
+    return secs > 0 && secs <= 43200 ? null : 'caffeinate 를 시간 없이(또는 12시간 넘게) 켜 둠';
+  }
+  // 맥 전원·잠자기 상태 보기(pmset -g …): 읽기만. 설정을 바꾸는 꼴은 묻는다
+  if (name === 'pmset' && !offNow.has('keep-awake')) return args[0] === '-g' && args.length <= 3 && args.slice(1).every((a) => /^[a-z]+$/.test(a)) ? null : 'pmset 으로 전원 설정 바꾸기';
+  // 그림 자르기·크기 바꾸기(sips): 읽는 그림과 만드는 그림이 모두 작업 폴더·시안·임시 폴더 안일 때만
+  if (name === 'sips' && !offNow.has('image-crop')) {
+    const files: string[] = [];
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (a === '-c' || a === '-z' || a === '--cropOffset' || a === '-p') k += 2;
+      else if (a === '-Z' || a === '-r' || a === '-g' || a === '--resampleWidth' || a === '--resampleHeight') k += 1;
+      else if (a === '-s') {
+        if (args[k + 1] !== 'format' || !/^(png|jpeg|tiff|gif|bmp|heic)$/.test(args[k + 2] ?? '')) return 'sips 에 앱이 모르는 옵션';
+        k += 2;
+      } else if (a === '--out' || a === '-o') files.push(args[++k] ?? '');
+      else if (a.startsWith('-')) return 'sips 에 앱이 모르는 옵션';
+      else files.push(a);
+    }
+    if (!files.length || files.some((f) => !f || /[*?[$`]/.test(f))) return 'sips 로 다룰 그림을 알 수 없음';
+    const bad = files.map((f) => path.resolve(cwd, expandHome(f))).find((f) => !insideRoots(f, roots));
+    return bad ? `작업 폴더 밖 그림 바꾸기: ${displayPath(bad)}` : null;
+  }
+  // 화면 찍기(screencapture -x [-R 구역] 파일): 화면을 다루는 미션(설정 screenShots)만, 그림을 작업 폴더·시안·임시 폴더 안에 둘 때만.
+  // 클립보드로 보내기(-c)·미리보기·메일로 열기(-P·-M)·직접 고르기(-i·-w)·동영상(-v)은 묻는다
+  if (name === 'screencapture' && screenNow && !offNow.has('screen-shot')) {
+    const files: string[] = [];
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (/^-[xoCr]+$/.test(a) || /^-R-?\d+,-?\d+,\d+,\d+$/.test(a) || /^-[DT]\d+$/.test(a) || /^-t(png|jpg|tiff|pdf)$/.test(a)) continue;
+      if (a === '-R' && /^-?\d+,-?\d+,\d+,\d+$/.test(args[k + 1] ?? '')) k++;
+      else if ((a === '-D' || a === '-T') && /^\d+$/.test(args[k + 1] ?? '')) k++;
+      else if (a === '-t' && /^(png|jpg|tiff|pdf)$/.test(args[k + 1] ?? '')) k++;
+      else if (a.startsWith('-')) return 'screencapture 에 앱이 모르는 옵션(클립보드·직접 고르기 등)';
+      else files.push(a);
+    }
+    if (!files.length || files.some((f) => /[*?[$`]/.test(f))) return 'screencapture 로 만들 그림을 알 수 없음';
+    const bad = files.map((f) => path.resolve(cwd, expandHome(f))).find((f) => !insideRoots(f, roots));
+    return bad ? `작업 폴더 밖에 화면 그림 만들기: ${displayPath(bad)}` : null;
+  }
   // 이 맥 안 포트가 열려 있는지만 보기(nc -z localhost 포트): 아무것도 보내지 않는다 (0.9.21)
   if (name === 'nc') return localPortCheck(args) ? null : '인터넷으로 보내기·받기';
   return `앱이 모르는 프로그램: ${name}`;
@@ -1574,7 +1649,7 @@ function appPrograms(config: RanoConfig): string[] {
 export function trustedBashProblem(
   mission: MissionConfig,
   kind: BashKind,
-  b: Pick<BashDecision, 'reasons' | 'writePaths' | 'risks' | 'linkSources' | 'modeChange' | 'runs'> & { syncOnly?: boolean },
+  b: Pick<BashDecision, 'reasons' | 'writePaths' | 'risks' | 'linkSources' | 'modeChange' | 'runs' | 'cwdOutside'> & { syncOnly?: boolean },
   scratch: string[] = [],
   command = '',
   okHosts?: ReadonlySet<string>,
@@ -1590,7 +1665,9 @@ export function trustedBashProblem(
   if (b.modeChange || (b.linkSources ?? []).length) return '권한 바꾸기·바로가기 만들기';
   const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts, off));
   if (r1) return r1.kind === 'network' ? '인터넷으로 보내기·받기' : r1.kind === 'kill' ? '프로그램 끄기' : r1.kind === 'delete' ? '지우기' : '권한 바꾸기';
-  const r2 = b.reasons.find((r) => TRUST_ASK_REASON.test(r) && !trustOkReason(r, off));
+  // 시안·임시 폴더로 옮겨 가서(cd) 하는 일: 실행 위치가 모두 시안·임시 폴더 안이면 "폴더 밖에서 실행"은 넘어간다(쓰는 파일·돌리는 프로그램은 아래에서 그대로 본다) (0.9.33)
+  const cwdInScratch = !!b.cwdOutside?.length && b.cwdOutside.every((d) => scratch.some((s) => insideBoth(d, s)));
+  const r2 = b.reasons.find((r) => TRUST_ASK_REASON.test(r) && !trustOkReason(r, off) && !(cwdInScratch && r === '작업 대상 폴더 밖에서 실행'));
   if (r2) return r2;
   if (b.reasons.some((r) => /^(pkill|curl) \(판단이 필요한 명령\)$/.test(r)) && !(b.risks ?? []).length) return '프로그램 끄기·인터넷 대상을 알 수 없음';
   const r3 = b.reasons.find((r) => TRUST_INLINE_REASON.test(r));
@@ -1602,6 +1679,7 @@ export function trustedBashProblem(
   // 같은 명령에서 시안·임시 폴더에 만든 파일(cat > x.js <<EOF … 뒤 node x.js): 파일 쓰기 도구로 만든 뒤 돌리는 것과 같게 본다 (0.9.21)
   createdNow = b.writePaths.filter((p) => scratch.some((s) => insideBoth(path.dirname(p), s)));
   offNow = off;
+  screenNow = mission.screenShots === true;
   try {
     for (const run of b.runs ?? []) {
       // 앱에 딸린 문서용 파이썬(데이터 폴더 tools/python)은 작업 폴더 밖에 있어도 아는 프로그램으로 본다 (2026-11-19 사용자 결정).
@@ -1613,6 +1691,7 @@ export function trustedBashProblem(
   } finally {
     createdNow = [];
     offNow = NO_OFF;
+    screenNow = false;
   }
   // 작업 폴더 안 파일 고치기를 다시 묻게 꺼 두었으면, 명령으로 작업 폴더 파일을 바꾸는 것도 묻는다(시안·임시 폴더 쓰기는 그대로)
   if (off.has('repo-write') && b.writePaths.some((p) => !scratch.some((s) => insideBoth(p, s)))) return '작업 폴더 안 파일 고치기(다시 묻게 꺼 둠)';
@@ -1623,7 +1702,7 @@ export function trustedBashProblem(
 export function trustedBash(
   mission: MissionConfig,
   kind: BashKind,
-  b: Pick<BashDecision, 'reasons' | 'writePaths' | 'risks' | 'linkSources' | 'modeChange' | 'runs'> & { syncOnly?: boolean },
+  b: Pick<BashDecision, 'reasons' | 'writePaths' | 'risks' | 'linkSources' | 'modeChange' | 'runs' | 'cwdOutside'> & { syncOnly?: boolean },
   scratch: string[] = [],
   command = '',
   okHosts?: ReadonlySet<string>,
@@ -2501,6 +2580,9 @@ export class LeaderGuard {
       if (role && mission.reviewerRoles.includes(role) && this.reviewCount(role) >= cap)
         return { type: 'deny', reason: `검수 ${cap}번을 넘김: ${role}`, message: MSG_REVIEW_CAP(cap) };
     }
+    // 조사 미션: 웹 검색·웹 페이지 읽기는 카드 없이 (2026-12-21 사용자 결정). 켜지 않은 미션은 아래에서 예전처럼 "모르는 도구"로 막힌다
+    const web = decideWebTool(mission, toolName, input);
+    if (web) return web;
     if (mission.stagePolicy === 'readOnly') {
       const d = decideLeaderTool(config, mission, toolName, input, cwd, isSub, this.memberModels());
       return { type: d.allow ? 'allow' : 'deny', reason: d.reason, message: d.message, updatedInput: d.updatedInput, blocked: d.blocked };
