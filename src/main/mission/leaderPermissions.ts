@@ -38,6 +38,7 @@ import { appReadQuery, trustedDbRead } from './dbRead.js';
 import { connectorToolLabel, KOREAN_NUDGE, looksEnglish } from './koreanCheck.js';
 import { missionTmpDir } from './missionTmp.js';
 import { findUserRule, isGuardInternalTool, normalizeRules } from './userRules.js';
+import { watchNote } from './watchPaths.js';
 
 export const SUBAGENT_TOOL = 'Agent'; // sdk.d.ts BUILTIN_TOOL_NAMES 기준 서브에이전트 호출 도구 이름
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob']);
@@ -1791,11 +1792,13 @@ function writeAsk(mission: MissionConfig, toolName: string, input: Record<string
 function bashAsk(mission: MissionConfig, command: string, cwd: string, kind: BashKind, b: BashDecision, trustNote: string, trustedSync: boolean): ApprovalAsk {
   const files = b.writePaths.length ? `\n바뀔 수 있는 파일: ${b.writePaths.map(displayPath).join(', ')}${realPathNote(mission, b.writePaths)}` : '';
   const modeNote = b.modeChange ? '\n주의: 파일 권한(실행 권한 등)을 바꾸는 명령이에요. 시안 폴더 안이라도 확인을 받아요' : '';
+  // 꼭 알릴 파일이 바뀐 채 커밋·push·배포하려는 카드에는 맨 위 설명에 따로 알린다 (0.9.34)
+  const watch = kind === 'commit' || kind === 'deploy' ? watchNote(mission) : '';
   const linkNote = b.linkSources?.length ? `\n주의: 바로가기(링크)를 만드는 명령이에요. 가리키는 곳: ${[...new Set(b.linkSources)].map(displayPath).join(', ')}` : '';
   return {
     kind,
     title: bashTitle(mission, kind, b),
-    what: BASH_WHAT[kind](mission),
+    what: `${BASH_WHAT[kind](mission)}${watch ? `\n${watch}` : ''}`,
     detail: `명령: ${redactCommand(command)}\n실행 위치: ${displayPath(cwd)}${files}${modeNote}${linkNote}\n판단 근거: ${redactCommand(b.reasons.join('; '))}${trustNote}`,
     filePath: b.writePaths.length === 1 ? b.writePaths[0] : undefined,
     bash: true,

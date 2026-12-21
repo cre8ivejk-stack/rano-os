@@ -233,6 +233,8 @@ export interface MissionConfig {
   dbRead?: { tool: string; apps: string[]; appField?: string; commandField?: string }; // 믿는 미션에서 운영 DB 읽기 조회를 바로 하는 외부 연결 도구·앱 (2026-11-12 사용자 결정). 정해진 꼴의 psql 읽기만
   screenShots?: boolean; // 믿는 미션에서 화면 찍기(screencapture → 작업·시안·임시 폴더)를 묻지 않는다. 화면을 다루는 미션만 켠다 (2026-12-21 사용자 결정)
   webResearch?: boolean; // 조사 미션: 리더·팀원이 웹 검색(WebSearch)과 웹 페이지 읽기(WebFetch)를 승인 카드 없이 쓴다. 읽기만 하는 미션에도 켤 수 있다 (2026-12-21 사용자 결정)
+  watchPaths?: string[]; // 꼭 알릴 파일: 작업 폴더 기준 파일·폴더. 이것이 바뀐 채 커밋·push·배포 카드를 올리면 카드에 따로 알린다(알리기만) (0.9.34)
+  watchLabel?: string; // 그 파일들을 카드에서 부르는 이름 (예: "승인 규칙을 정하는 파일")
   approvalRules?: MissionApprovalRules; // 맞춤 조각 ③: 더 조이는 규칙과, 다시 묻게 끈 꼴 (2026-12-08 사용자 결정). 차단 목록·기존 판단을 풀 수 없다
   // rano.json 에 archived: true 인 미션은 loadConfig 가 config.missions 에서 뺀다(현황판·리더 없음). 조직 화면은 원본에서 읽는다.
 }

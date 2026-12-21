@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { ConnectorConfig, MissionConfig, RanoConfig, RanoEffort, Zone, ZoneConfig } from '../shared/types.js';
 import { normalizeRules } from './mission/userRules.js';
+import { cleanWatchPaths } from './mission/watchPaths.js';
 
 export function expandHome(p: string): string {
   if (p === '~') return homedir();
@@ -152,6 +153,8 @@ export function loadConfig(rootDir: string = defaultRootDir()): RanoConfig {
         directWriteDirs: (m.directWriteDirs ?? []).map(resolve),
         trustRepo: m.stagePolicy === 'approval' && m.trustRepo === true,
         screenShots: m.stagePolicy === 'approval' && m.trustRepo === true && m.screenShots === true,
+        watchPaths: cleanWatchPaths(m.watchPaths),
+        watchLabel: typeof m.watchLabel === 'string' ? m.watchLabel.replace(/\s+/g, ' ').trim().slice(0, 40) : undefined,
         webResearch: m.webResearch === true,
         dbRead:
           m.stagePolicy === 'approval' && m.trustRepo === true && m.dbRead && typeof m.dbRead.tool === 'string' && Array.isArray(m.dbRead.apps)

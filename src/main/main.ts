@@ -1,7 +1,7 @@
 // 앱 본체: 창을 띄우고, 화면 ↔ 라노 세션 ↔ 미션 리포 리더 사이를 잇는다.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { homedir } from 'node:os';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { mb, scanTmp } from './admin/tmpCleanup.js';
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -815,11 +815,20 @@ async function boot() {
       defaultId: 1,
       cancelId: 1,
       message: `이 맥에서 포장한 ${b.version} 판으로 바꿀까요?`,
-      detail: `새 판: ${tilde(b.path)}\n지금 앱: ${tilde(b.bundle)} (${app.getVersion()})\n\n앱이 꺼졌다가 새 판으로 다시 켜져요. 진행 중인 과제는 멈추고, 기다리던 승인 카드는 사라져요. 내 데이터는 그대로예요.`,
+      detail: `새 판: ${tilde(b.path)}\n지금 앱: ${tilde(b.bundle)} (${app.getVersion()})\n\n앱이 꺼졌다가 새 판으로 다시 켜져요. 진행 중인 과제는 멈추고, 기다리던 승인 카드는 사라져요. 내 데이터는 그대로예요.\n지금 앱은 데이터 폴더의 runs/app-backups 에 한 벌 남겨 둬요(새 판이 켜지지 않으면 그것을 응용 프로그램 폴더로 옮기면 돼요).`,
     });
     if (r.response !== 0) return { ok: false, message: '취소했어요' };
     try {
-      spawn('/bin/sh', ['-c', SWAP_SCRIPT, 'rano-swap', String(process.pid), b.path, b.bundle], { detached: true, stdio: 'ignore' }).unref();
+      // 예전 앱은 데이터 폴더에 한 벌만 남긴다(새 판이 안 켜질 때 되돌리는 용도). 자리를 못 만들면 남기지 않고 바꾼다
+      let keep = '';
+      try {
+        const dir = path.join(config.runsDir, 'app-backups');
+        mkdirSync(dir, { recursive: true });
+        keep = path.join(dir, path.basename(b.bundle));
+      } catch {
+        keep = '';
+      }
+      spawn('/bin/sh', ['-c', SWAP_SCRIPT, 'rano-swap', String(process.pid), b.path, b.bundle, keep], { detached: true, stdio: 'ignore' }).unref();
     } catch {
       return { ok: false, message: '바꾸기를 시작하지 못했어요' };
     }

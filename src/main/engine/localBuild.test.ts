@@ -47,7 +47,8 @@ test('더 높은 버전·같은 버전의 더 늦은 포장만 새 판으로 본
 });
 
 test('바꾸는 셸 글: 경로를 글에 끼워 넣지 않고 인자로만 받고, 실패하면 원래 앱을 되돌린다', () => {
-  assert.match(SWAP_SCRIPT, /PID="\$1"; SRC="\$2"; DST="\$3"/);
+  assert.match(SWAP_SCRIPT, /PID="\$1"; SRC="\$2"; DST="\$3"; BAK="\$4"/);
+  assert.match(SWAP_SCRIPT, /rm -rf "\$BAK"; mv "\$OLD" "\$BAK" \|\| rm -rf "\$OLD"/);
   assert.match(SWAP_SCRIPT, /kill -0 "\$PID"/);
   assert.match(SWAP_SCRIPT, /ditto "\$SRC" "\$DST"/);
   assert.match(SWAP_SCRIPT, /else rm -rf "\$DST"; mv "\$OLD" "\$DST"/);

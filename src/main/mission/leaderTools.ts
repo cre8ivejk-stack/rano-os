@@ -11,6 +11,7 @@ import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RU
 import { checkPreviewFile, PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { englishFields, koreanRetryMessage } from './koreanCheck.js';
 import { makeImageToFile, type ImageMaker } from '../gemini/imageMaker.js';
+import { watchNote } from './watchPaths.js';
 
 export const LEADER_APPROVAL_KINDS = ['teamPlan', 'decision', 'numbers', 'reverseDecision', 'estimate', 'external', 'other'] as const;
 
@@ -783,7 +784,7 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
             who: guard.leaderLabel,
             kind: 'deploy',
             title: `마무리 명령 ${grants.length}개 한 번에: ${args.title}`,
-            what: lines.join('\n'),
+            what: [watchNote(mission), lines.join('\n')].filter(Boolean).join('\n'),
             why: args.why,
             recommendation: args.recommendation,
             detail: `승인하면 아래 명령을 이번 과제에서 순서대로 한 번씩 실행해요(커밋·push·포장·배포본 올리기 포함). 글자나 실행 위치가 다르면 다시 물어요. push 한 것과 올린 배포본은 되돌리기 어려워요.\n\n${details.join('\n\n')}`,

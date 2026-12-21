@@ -72,15 +72,16 @@ export function findLocalBuild(targets: readonly string[], current: { bundle: st
 /**
  * 앱이 꺼진 뒤 돌 셸 글: $1 앱 프로세스 번호, $2 새 판(.app), $3 지금 앱 자리(.app).
  * 앱이 꺼지기를 기다렸다가(1분까지) 지금 앱을 옆으로 치우고 새 판을 넣는다. 넣다 실패하면 원래 앱을 되돌린다. 끝나면 앱을 켠다.
- * 경로는 인자로만 받는다(글에 끼워 넣지 않음).
+ * 경로는 인자로만 받는다(글에 끼워 넣지 않음). 넷째 인자(예전 앱을 남길 자리)는 없어도 된다.
  */
 export const SWAP_SCRIPT = [
-  'PID="$1"; SRC="$2"; DST="$3"',
+  'PID="$1"; SRC="$2"; DST="$3"; BAK="$4"',
   'i=0; while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i+1)); done',
   'kill -0 "$PID" 2>/dev/null && exit 1',
   'sleep 0.5',
   'OLD="$DST.old-$$"',
   'mv "$DST" "$OLD" || { open "$DST"; exit 1; }',
-  'if ditto "$SRC" "$DST"; then rm -rf "$OLD"; else rm -rf "$DST"; mv "$OLD" "$DST"; fi',
+  // 바꾸기에 성공하면 예전 앱을 한 벌만 남겨 둔다(BAK 를 줬을 때. 새 판이 안 켜지면 그것으로 되돌린다). 남기지 못하면 지운다
+  'if ditto "$SRC" "$DST"; then if [ -n "$BAK" ]; then rm -rf "$BAK"; mv "$OLD" "$BAK" || rm -rf "$OLD"; else rm -rf "$OLD"; fi; else rm -rf "$DST"; mv "$OLD" "$DST"; fi',
   'open "$DST"',
 ].join('\n');
