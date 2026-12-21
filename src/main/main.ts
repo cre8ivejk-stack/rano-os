@@ -39,6 +39,7 @@ import { automationTools } from './pieces/automationTools.js';
 import { RuleService } from './pieces/ruleService.js';
 import { RoleFixService, setRoleFixService } from './pieces/roleFixService.js';
 import { roleFixTools } from './pieces/roleFixTools.js';
+import { SkillSaveService, setSkillSaveService } from './pieces/skillSaveService.js';
 import { ruleTools } from './pieces/ruleTools.js';
 import { redactCommand } from './mission/leaderPermissions.js';
 import { today, zoneText } from './admin/paths.js';
@@ -210,6 +211,9 @@ async function boot() {
   // 요령 고침안 (0.9.33): 역할 글 본문·팀 표를 고치자는 안을 대화 카드로. 사용자가 [반영]을 눌러야 고친다
   const roleFixes = new RoleFixService({ config: () => config, emit });
   setRoleFixService(roleFixes);
+  // 스킬 저장 제안: 잘 끝난 일의 방법을 스킬로 남기자는 안을 대화 카드로. 사용자가 [저장]을 눌러야 스킬 보관함에 넣는다
+  const skillSaves = new SkillSaveService({ config: () => config, emit });
+  setSkillSaveService(skillSaves);
   const applyTimer = setInterval(() => {
     for (const id of [...pendingApply]) {
       try {
@@ -762,6 +766,8 @@ async function boot() {
   ipcMain.handle('rules:install', (_e, t: unknown) => rules.install(String(t ?? '')));
   ipcMain.handle('rolefix:apply', (_e, t: unknown) => roleFixes.apply(String(t ?? '')));
   ipcMain.handle('rolefix:dismiss', (_e, t: unknown) => roleFixes.dismiss(String(t ?? '')));
+  ipcMain.handle('skillsave:apply', (_e, t: unknown) => skillSaves.save(String(t ?? '')));
+  ipcMain.handle('skillsave:dismiss', (_e, t: unknown) => skillSaves.dismiss(String(t ?? '')));
   // 맞춤 조각 ② 때맞춰 하는 일
   ipcMain.handle('automations:list', () => autos.list());
   ipcMain.handle('automations:install', (_e, t: unknown) => autos.install(String(t ?? '')));

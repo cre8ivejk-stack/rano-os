@@ -107,7 +107,8 @@ type RanoUiEvent =
   | { kind: 'automationProposal'; proposal: AutomationProposal; at: string }
   | { kind: 'rules'; items: MissionRulesView[] }
   | { kind: 'ruleProposal'; proposal: RuleProposal; at: string }
-  | { kind: 'roleFixProposal'; proposal: RoleFixProposal; at: string };
+  | { kind: 'roleFixProposal'; proposal: RoleFixProposal; at: string }
+  | { kind: 'skillSaveProposal'; proposal: SkillSaveProposal; at: string };
 
 // ---------- 맞춤 조각 ② 때맞춰 하는 일 (0.9.24) ----------
 // 계기 하나에 정해진 행동 하나. 코드가 아닌 설정 글이고, 행동은 앱이 정한 세 가지뿐이다.
@@ -184,6 +185,17 @@ interface RoleFixProposal {
   why: string;
   evidence: string;
   from: 'rano' | 'leader';
+}
+/** 스킬 저장 제안 (대화 카드): 잘 끝난 일의 방법을 스킬로 남기자는 안 */
+interface SkillSaveProposal {
+  token: string;
+  missionId: string;
+  missionName: string;
+  name: string;
+  description: string;
+  skillMd: string;
+  why: string;
+  evidence: string;
 }
 /** 라노가 만든 승인 규칙 구성안 (대화 카드). 조이는 쪽만 제안할 수 있다 */
 interface RuleProposal {
@@ -356,6 +368,7 @@ interface SkillInfo {
   files: number;
   hasScripts: boolean;
   usedBy: string[]; // 이 스킬을 쓰는 역할
+  made?: boolean; // 스킬 저장 제안 카드로 직접 만든 스킬
 }
 interface SkillPreview {
   token: string;
@@ -632,6 +645,8 @@ interface RanoApi {
   ruleInstall(token: string): Promise<{ ok: boolean; message: string }>; // 구성안 카드의 [넣기]
   roleFixApply(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [반영]
   roleFixDismiss(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [버리기]
+  skillSaveApply(token: string): Promise<{ ok: boolean; message: string }>; // 스킬 저장 제안 카드의 [저장]
+  skillSaveDismiss(token: string): Promise<{ ok: boolean; message: string }>; // 스킬 저장 제안 카드의 [버리기]
   toolsInstall(kind?: 'docs' | 'browser'): Promise<{ ok: boolean; message: string }>;
   usageSummary(): Promise<UsageSummary>;
   search(query: string): Promise<SearchHit[]>;

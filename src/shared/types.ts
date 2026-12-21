@@ -85,6 +85,7 @@ export interface SkillInfo {
   files: number;
   hasScripts: boolean;
   usedBy: string[]; // 이 스킬을 쓰는 역할
+  made?: boolean; // 리더의 스킬 저장 제안 카드로 직접 만든 스킬
 }
 export interface SkillPreview {
   token: string;
@@ -466,6 +467,17 @@ export interface RoleFixProposal {
   evidence: string; // 근거: 어느 과제의 어떤 말·걸림
   from: 'rano' | 'leader';
 }
+/** 스킬 저장 제안 (대화 카드): 잘 끝난 일의 방법을 스킬로 남기자는 안. [저장]을 누르기 전에는 아무것도 넣지 않는다 */
+export interface SkillSaveProposal {
+  token: string;
+  missionId: string;
+  missionName: string;
+  name: string; // 스킬 이름
+  description: string; // 한 줄 설명
+  skillMd: string; // 저장될 SKILL.md 전체
+  why: string;
+  evidence: string; // 근거: 어느 과제들에서 잘 끝났는지
+}
 export interface RuleProposal {
   token: string;
   missionId: string;
@@ -512,7 +524,8 @@ export type RanoUiEvent =
   | { kind: 'automationProposal'; proposal: AutomationProposal; at: string }
   | { kind: 'rules'; items: MissionRulesView[] }
   | { kind: 'ruleProposal'; proposal: RuleProposal; at: string }
-  | { kind: 'roleFixProposal'; proposal: RoleFixProposal; at: string }; // 요령 고침안 카드 (0.9.33)
+  | { kind: 'roleFixProposal'; proposal: RoleFixProposal; at: string } // 요령 고침안 카드 (0.9.33)
+  | { kind: 'skillSaveProposal'; proposal: SkillSaveProposal; at: string }; // 스킬 저장 제안 카드
 
 // ---------- IPC 채널 이름 (preload 는 샌드박스라 이 파일을 불러올 수 없으니 같은 문자열을 그대로 적는다) ----------
 export const IPC = {
@@ -701,6 +714,8 @@ export interface RanoApi {
   ruleInstall(token: string): Promise<{ ok: boolean; message: string }>; // 구성안 카드의 [넣기]
   roleFixApply(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [반영]
   roleFixDismiss(token: string): Promise<{ ok: boolean; message: string }>; // 요령 고침안 카드의 [버리기]
+  skillSaveApply(token: string): Promise<{ ok: boolean; message: string }>; // 스킬 저장 제안 카드의 [저장]
+  skillSaveDismiss(token: string): Promise<{ ok: boolean; message: string }>; // 스킬 저장 제안 카드의 [버리기]
   toolsInstall(kind?: 'docs' | 'browser'): Promise<{ ok: boolean; message: string }>;
   usageSummary(): Promise<UsageSummary>;
   search(query: string): Promise<SearchHit[]>;

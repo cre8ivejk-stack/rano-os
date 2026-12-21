@@ -462,6 +462,12 @@ const api: RanoApi = {
   roleFixDismiss(token: string): Promise<any> {
     return ipcRenderer.invoke('rolefix:dismiss', String(token ?? ''));
   },
+  skillSaveApply(token: string): Promise<any> {
+    return ipcRenderer.invoke('skillsave:apply', String(token ?? ''));
+  },
+  skillSaveDismiss(token: string): Promise<any> {
+    return ipcRenderer.invoke('skillsave:dismiss', String(token ?? ''));
+  },
   usageSummary(): Promise<UsageSummary> {
     return ipcRenderer.invoke('usage:summary');
   },

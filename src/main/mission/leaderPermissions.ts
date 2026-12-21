@@ -2147,6 +2147,7 @@ export class LeaderGuard {
   setTask(task: { id: string; title: string; planFirst?: boolean; preSync?: boolean; moreReview?: boolean } | null) {
     this.task = task;
     this.memberTask.clear();
+    this.hookAllowed.clear(); // 앞 과제의 허락으로 훅이 허용한 기록은 다음 과제로 넘기지 않는다 (0.9.35)
     this.lastText.clear();
     this.saidEnglish = false;
     this.nudges = 0;
@@ -2750,9 +2751,25 @@ export class LeaderGuard {
   /** canUseTool: 훅이 'ask' 로 넘긴 일(또는 SDK 가 묻는 일)을 처리한다. 여기서는 오래 기다려도 된다. */
   /** 훅이 묻기로 넘긴 도구 호출 → 그때의 실행 위치 (최근 200개) */
   private readonly hookCwds = new Map<string, string>();
+  /**
+   * 훅이 실제 실행 위치를 보고 바로 허용한 도구 호출 → 그때의 입력(고친 입력 포함) (최근 200개, 0.9.35).
+   * 엔진 새 판(Agent SDK 0.3.347~)은 "$"·괄호가 든 명령을 훅이 허용해도 canUseTool 로 한 번 더 물을 수 있다.
+   * 그때 기본 위치로 다시 판단하면 훅과 결과가 달라져 카드가 늘 수 있어, 같은 호출·같은 입력이면 훅의 허용을 그대로 쓴다.
+   * 묻던 일을 푸는 것이 아니다: 훅이 묻기·막기로 판단한 호출은 여기 담지 않는다.
+   * 훅이 입력을 고쳐 허용했으면(검색에서 비밀 파일 빼기 등) 원래 입력으로 다시 물어 와도 고친 입력을 돌려준다.
+   */
+  private readonly hookAllowed = new Map<string, { keys: string[]; out?: Record<string, unknown> }>();
 
   readonly canUseTool: CanUseTool = async (toolName, input, options) => {
     const whoInfo = this.who(options.agentID);
+    if (options.toolUseID) {
+      const allowed = this.hookAllowed.get(options.toolUseID);
+      this.hookAllowed.delete(options.toolUseID);
+      if (allowed?.keys.includes(hookAllowKey(options.agentID, toolName, input))) {
+        this.record(whoInfo.logName, toolName, 'allow', '훅에서 이미 허용한 호출');
+        return { behavior: 'allow', updatedInput: allowed.out ?? input };
+      }
+    }
     const cwd = this.deps.mission.targets[0] ?? this.deps.mission.home;
     // 실행 목록 승인은 실제 실행 위치를 아는 훅(PreToolUse)에서만 맞춰 본다. 여기서는 위치를 몰라 쓰지 않는다
     // 훅이 이 호출을 묻기로 넘겼을 때 본 실제 실행 위치: 맞춤 규칙(상대 경로)은 그 위치로도 본다. 기록이 없으면 전과 같다 (0.9.24)
@@ -2796,6 +2813,13 @@ export class LeaderGuard {
                 this.hookCwds.delete(useId);
                 this.hookCwds.set(useId, cwd);
                 if (this.hookCwds.size > 200) this.hookCwds.delete(this.hookCwds.keys().next().value as string);
+              }
+              if (d.type === 'allow' && useId) {
+                const keys = [hookAllowKey(input.agent_id, input.tool_name, toolInput)];
+                if (d.updatedInput) keys.push(hookAllowKey(input.agent_id, input.tool_name, d.updatedInput));
+                this.hookAllowed.delete(useId);
+                this.hookAllowed.set(useId, { keys, ...(d.updatedInput ? { out: d.updatedInput } : {}) });
+                if (this.hookAllowed.size > 200) this.hookAllowed.delete(this.hookAllowed.keys().next().value as string);
               }
               if (d.type === 'allow' && input.tool_name === PROPOSE_COMMANDS_TOOL) this.lastProposer = { label: whoInfo.label, isSub };
               // 스킬을 꺼내 쓰는지: 스킬 보관함의 SKILL.md 를 읽으면 대화창에 알린다
@@ -2878,6 +2902,25 @@ export function pickWhy(said: string, description: unknown, taskTitle?: string):
   const s = said.trim();
   if (s && ko(s) >= Math.min(6, s.replace(/\s/g, '').length * 0.2)) return s;
   return taskTitle ? `맡은 일: ${taskTitle}` : s;
+}
+
+/** 훅이 허용한 호출을 canUseTool 에서 알아보는 열쇠: 누가(리더·팀원) + 도구 + 입력 */
+function hookAllowKey(agentId: string | undefined, toolName: string, input: unknown): string {
+  return `${agentId ?? ''}\u0000${toolName}\u0000${stableJson(input)}`;
+}
+
+/** 키 순서와 상관없이 같은 값이면 같은 글이 되는 JSON (훅이 허용한 입력과 canUseTool 입력 견주기용) */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
 }
 
 function clip(text: string, max: number): string {

@@ -228,7 +228,7 @@ export function skillsSection(notice: Notice, roleNames: () => string[], reload:
       const card = el('article', 'org-role');
       const top = el('div', 'org-card-top');
       top.appendChild(el('h4', 'org-role-name', s.name));
-      top.appendChild(el('span', `kind ${s.builtin ? 'org-src-pool' : 'org-src-mission'}`, s.builtin ? '라노 기본' : '가져옴'));
+      top.appendChild(el('span', `kind ${s.builtin ? 'org-src-pool' : 'org-src-mission'}`, s.builtin ? '라노 기본' : s.made ? '직접 만듦' : '가져옴'));
       if (s.hasScripts) top.appendChild(el('span', 'kind', '실행 파일 있음'));
       card.appendChild(top);
       card.appendChild(el('p', 'org-role-desc', s.description || '설명 없음'));

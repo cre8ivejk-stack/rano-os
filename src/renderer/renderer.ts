@@ -18,6 +18,7 @@ import { widgetProposalCard } from './widgets.js';
 import { automationProposalCard, updateAutos } from './pieceAutos.js';
 import { ruleProposalCard, updateRules } from './pieceRules.js';
 import { roleFixProposalCard } from './pieceRoleFix.js';
+import { skillSaveProposalCard } from './pieceSkillSave.js';
 import { AccountButton } from './account.js';
 import { SettingsButton } from './settings.js';
 import { SearchButton } from './search.js';
@@ -510,6 +511,9 @@ function handleChatEvent(e: RanoUiEvent): void {
       break;
     case 'roleFixProposal':
       chat.addCard(roleFixProposalCard(e.proposal, (token) => rano.roleFixApply(token), (token) => rano.roleFixDismiss(token)), e.at);
+      break;
+    case 'skillSaveProposal':
+      chat.addCard(skillSaveProposalCard(e.proposal, (token) => rano.skillSaveApply(token), (token) => rano.skillSaveDismiss(token)), e.at);
       break;
     case 'orgProposal':
       chat.addCard(

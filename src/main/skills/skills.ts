@@ -120,6 +120,7 @@ export function listSkills(): SkillInfo[] {
       files: files.length,
       hasScripts: files.some((f) => SCRIPT_RE.test(f.rel)),
       usedBy: Object.entries(roleMap).filter(([, v]) => v.includes(n)).map(([k]) => k),
+      ...(!builtin.has(n) && existsSync(path.join(dir, '.rano-made')) ? { made: true } : {}),
     });
   }
   return out;

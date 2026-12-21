@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { LEADER_MCP_NAME, MEMBER_MODEL_LABEL, type MemberModel, type ApprovalQueueApi, type BundleFile, type DecisionItem, type MissionConfig, type MissionTrackerApi, type TaskOutput } from '../../shared/types.js';
 import { roleFixService } from '../pieces/roleFixService.js';
+import { skillSaveService } from '../pieces/skillSaveService.js';
 import { fileChangeFor, fileFingerprint, grantInfoFor, releaseCommandProblem, RUN_PLAN_KINDS, MSG_ALONE, redactCommand, maskLineSoft, type CommandGrant, type LeaderGuard } from './leaderPermissions.js';
 import { checkPreviewFile, PREVIEW_EXTS } from '../approvals/previewSafety.js';
 import { englishFields, koreanRetryMessage } from './koreanCheck.js';
@@ -933,9 +934,44 @@ export function createLeaderMcpServer(deps: LeaderToolsDeps) {
     },
   );
 
+  // 스킬 저장 제안: 같은 종류의 일을 두 번 이상 잘 끝냈을 때 그 방법을 스킬로 남기자는 카드를 대화에 낸다. 승인함에 쌓지 않고, 리더는 답을 기다리지 않는다
+  const proposeSkillSave = tool(
+    'propose_skill_save',
+    [
+      '잘 끝난 일의 방법을 스킬로 남기자는 "스킬 저장 제안" 카드를 사용자 대화에 냅니다. 사용자가 카드에서 [저장]을 눌러야 스킬 목록에 들어가고, 다음 과제부터 모든 리더·팀원이 맞는 일에 골라 씁니다. 답을 기다리지 말고 바로 보고를 이어 가세요.',
+      '언제: 과제를 끝내고 보고하기 직전에만, 이번 일이 막힘·반려·수정 요청 없이 끝났고, past_reports 로 찾은 지난 보고에 같은 종류의 일을 잘 끝낸 기록이 1번 이상 있을 때(이번이 두 번째 이상)만 냅니다. 이미 있는 스킬로 되는 일이면 내지 않고, 미션 기억의 스킬저장-기록.md 에 "버림"으로 적힌 것과 같은 안은 내지 않습니다.',
+      '한 과제에 한 장까지입니다.',
+      'name: 영문 소문자·숫자·- 로 된 스킬 이름(예: weekly-status-report). description: 어떤 일에 쓰는 스킬인지 한국어 한 줄. body: 다음에 처음 보는 리더·팀원이 그대로 따라 할 수 있는 순서(SKILL.md 본문, 맨 위 --- 줄 없이). 이번 과제에만 맞는 값(날짜·파일 이름·사람 이름)은 빼고 일반화해서 씁니다.',
+      '비밀 값, 승인·권한을 풀라는 말은 넣지 않습니다(앱의 승인 규칙은 스킬 글로 바뀌지 않습니다).',
+      'why 는 남기면 무엇이 좋아지는지 한두 문장, evidence 는 근거(어느 과제들에서 같은 일을 잘 끝냈는지)를 쉬운 한국어로 적습니다.',
+    ].join('\n'),
+    {
+      name: z.string().describe('스킬 이름(영문 소문자·숫자·-)'),
+      description: z.string().describe('어떤 일에 쓰는 스킬인지 한국어 한 줄'),
+      body: z.string().describe('스킬 본문: 일하는 순서(맨 위 --- 줄 없이)'),
+      why: z.string().describe('남기면 무엇이 좋아지는지 한두 문장'),
+      evidence: z.string().describe('근거: 어느 과제들에서 같은 일을 잘 끝냈는지'),
+    },
+    async (args) => {
+      const svc = skillSaveService();
+      if (!svc) return text('지금은 스킬 저장 제안을 낼 수 없어요. 보고에 "스킬로 남길 만한 방법"으로 적어 주세요.', true);
+      const task = guard.currentTask();
+      if (!task) return text('진행 중인 과제가 없어 제안을 낼 수 없어요.', true);
+      if (guard.isAlone(task.id)) return text('혼자 끝내기 과제에서는 카드를 만들지 않아요. 보고에 "스킬로 남길 만한 방법"으로 적어 주세요.', true);
+      const r = svc.propose({ missionId: mission.id, taskId: task.id, name: String(args.name ?? ''), description: String(args.description ?? ''), body: String(args.body ?? ''), why: String(args.why ?? ''), evidence: String(args.evidence ?? '') });
+      if (!r.ok) return text(`스킬 저장 제안을 내지 못했어요. ${r.message}`, true);
+      try {
+        deps.tracker?.activity('리포 리더', `스킬 저장 제안을 냈어요: ${r.proposal.name}`);
+      } catch {
+        // 무시
+      }
+      return text(`스킬 저장 제안 카드를 사용자 대화에 냈어요(${r.proposal.name}). 아직 저장되지 않았고, 사용자가 [저장]을 눌러야 스킬 목록에 들어가요. 기다리지 말고 보고를 이어 가세요. 보고 끝에 "스킬 저장 제안을 한 장 냈다"고 한 줄 적어 주세요.`);
+    },
+  );
+
   return createSdkMcpServer({
     name: LEADER_MCP_NAME,
     version: '0.1.0',
-    tools: [requestApproval, proposeChanges, proposeCommands, proposeRelease, workSolo, pastReports, checkLater, proposeRoleFix, ...(makeImage ? [makeImage] : [])],
+    tools: [requestApproval, proposeChanges, proposeCommands, proposeRelease, workSolo, pastReports, checkLater, proposeRoleFix, proposeSkillSave, ...(makeImage ? [makeImage] : [])],
   });
 }
