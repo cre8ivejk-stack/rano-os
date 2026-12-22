@@ -34,6 +34,9 @@ import type {
   ChatAttachment,
   NewAttachment,
   Work,
+  Meeting,
+  MeetingEvent,
+  MeetingSummary,
 } from '../shared/types.js' with { 'resolution-mode': 'import' };
 
 const CH_LOAD_HISTORY = 'rano:load-history';
@@ -507,6 +510,38 @@ const api: RanoApi = {
   },
   todosRemove(id: string): Promise<TodoItem[]> {
     return ipcRenderer.invoke(CH_TODOS_REMOVE, String(id));
+  },
+  // ---- 회의 탭 (0.9.36). 채널 이름은 src/main/meeting/meetingIpc.ts 의 MEETING_CH 와 같다 ----
+  meetingsList(): Promise<MeetingSummary[]> {
+    return ipcRenderer.invoke('meetings:list');
+  },
+  meetingGet(id: string): Promise<Meeting | null> {
+    return ipcRenderer.invoke('meetings:get', String(id));
+  },
+  meetingCreate(input: { title?: string; attendees?: string }): Promise<Meeting> {
+    return ipcRenderer.invoke('meetings:create', { title: String(input?.title ?? ''), attendees: String(input?.attendees ?? '') });
+  },
+  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string }): Promise<Meeting | null> {
+    const p: { title?: string; attendees?: string; consent?: boolean; notes?: string } = {};
+    if (typeof patch?.title === 'string') p.title = patch.title;
+    if (typeof patch?.attendees === 'string') p.attendees = patch.attendees;
+    if (typeof patch?.consent === 'boolean') p.consent = patch.consent;
+    if (typeof patch?.notes === 'string') p.notes = patch.notes;
+    return ipcRenderer.invoke('meetings:update', String(id), p);
+  },
+  meetingStart(id: string): Promise<{ ok: boolean; message?: string }> {
+    return ipcRenderer.invoke('meetings:start', String(id));
+  },
+  meetingAudio(id: string, pcm: Uint8Array): void {
+    if (pcm instanceof Uint8Array) ipcRenderer.send('meetings:audio', String(id), pcm);
+  },
+  meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }> {
+    return ipcRenderer.invoke('meetings:stop', String(id));
+  },
+  onMeetingEvent(cb: (e: MeetingEvent) => void): () => void {
+    const listener = (_event: IpcRendererEvent, payload: MeetingEvent) => cb(payload);
+    ipcRenderer.on('meetings:event', listener);
+    return () => ipcRenderer.removeListener('meetings:event', listener);
   },
 };
 

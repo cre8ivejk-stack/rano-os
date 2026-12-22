@@ -730,7 +730,51 @@ export interface RanoApi {
   todosUpdate(id: string, patch: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }): Promise<TodoItem[]>;
   todosMove(id: string, dir: -1 | 1): Promise<TodoItem[]>;
   todosRemove(id: string): Promise<TodoItem[]>;
+  // ---- 회의 탭 (0.9.36) ----
+  meetingsList(): Promise<MeetingSummary[]>;
+  meetingGet(id: string): Promise<Meeting | null>;
+  meetingCreate(input: { title?: string; attendees?: string }): Promise<Meeting>;
+  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string }): Promise<Meeting | null>;
+  meetingStart(id: string): Promise<{ ok: boolean; message?: string }>;
+  meetingAudio(id: string, pcm: Uint8Array): void; // 16kHz·한 채널·16비트 소리 조각
+  meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
+  onMeetingEvent(cb: (e: MeetingEvent) => void): () => void;
 }
+
+// ---------- 회의 (0.9.36): 맥 안에서 받아쓴 대면 회의 기록. 데이터 폴더 meetings/<id>.json ----------
+export type MeetingState = 'ready' | 'recording' | 'ended';
+export interface MeetingSegment {
+  start: number; // 녹음 시작부터 몇 초
+  end: number;
+  text: string;
+}
+export interface Meeting {
+  id: string;
+  title: string;
+  attendees: string; // 참석자(쉼표로 적은 글 그대로)
+  consent: boolean; // 참석자에게 녹음을 알렸다고 표시했는지
+  notes: string; // 내 메모
+  state: MeetingState;
+  segments: MeetingSegment[];
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  interrupted?: boolean; // 녹음 중에 앱이 꺼져 끝난 회의
+}
+export interface MeetingSummary {
+  id: string;
+  title: string;
+  state: MeetingState;
+  createdAt: string;
+  endedAt?: string;
+  lines: number; // 받아쓴 문장 수
+}
+export type MeetingEvent =
+  | { meetingId: string; kind: 'status'; state: 'downloading' | 'ready' }
+  | { meetingId: string; kind: 'partial'; text: string }
+  | { meetingId: string; kind: 'final'; segment: MeetingSegment }
+  | { meetingId: string; kind: 'error'; message: string }
+  | { meetingId: string; kind: 'ended' };
 
 // ---------- 할 일 목록 (사용자와 라노가 함께 보는 굵직한 일) ----------
 // 상태: waiting 대기(나중에 할 일) · active 진행 중(리더에게 넘김) · review 확인 요청(리더 보고 도착, 사용자가 볼 차례) · hold 기다리는 중(앱 밖의 답·일을 기다림) · done 완료

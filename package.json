@@ -1,14 +1,15 @@
 {
   "name": "rano-os",
-  "version": "0.9.35",
+  "version": "0.9.36",
   "private": true,
   "description": "라노 OS - 에이전트 조직 운영 데스크톱 앱",
   "main": "dist/main/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && cp src/renderer/index.html src/renderer/styles.css dist/renderer/",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
-    "start": "npm run build && electron .",
-    "package": "npm run package:check && npm run build && electron-packager . \"라노 OS\" --platform=darwin --arch=arm64 --out=out --overwrite --asar.unpack=\"**/claude-agent-sdk-darwin-arm64/**\" --ignore=\"^/src\" --ignore=\"^/out\" --ignore=\"^/tsconfig\" --ignore=\"^/scripts\" --app-bundle-id=local.rano.os",
+    "build:native": "mkdir -p native/bin && swiftc -O -parse-as-library native/rano-transcribe.swift -o native/bin/rano-transcribe",
+    "start": "npm run build && npm run build:native && electron .",
+    "package": "npm run package:check && npm run build && npm run build:native && electron-packager . \"라노 OS\" --platform=darwin --arch=arm64 --out=out --overwrite --asar.unpack=\"**/claude-agent-sdk-darwin-arm64/**\" --asar.unpackDir=native/bin --extend-info=native/Info-extra.plist --ignore=\"^/src\" --ignore=\"^/out\" --ignore=\"^/tsconfig\" --ignore=\"^/scripts\" --app-bundle-id=local.rano.os",
     "test": "tsc -p tsconfig.json && node --test dist/main/*/*.test.js",
     "package:check": "node -e \"const r=require('child_process').spawnSync('pgrep',['-f','/out/[^/]*-darwin-arm64/[^/]* OS[.]app/Contents/(MacOS|Frameworks)/']);if(r.status===0){console.error('out 폴더의 라노 OS 앱이 켜져 있어요. 그 앱을 닫은 뒤 다시 포장해 주세요.');process.exit(1)}\"",
     "release": "npm run package && node scripts/release.mjs"

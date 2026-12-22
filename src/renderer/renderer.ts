@@ -5,6 +5,7 @@ import { ApprovalsView } from './approvals.js';
 import { Board } from './board.js';
 import { OrgView } from './org.js';
 import { OutputsView } from './outputs.js';
+import { MeetingsView } from './meetings.js';
 import { TodoView } from './todo.js';
 import { ChatNow } from './chatNow.js';
 import { workChip, WorkRooms } from './workRooms.js';
@@ -28,13 +29,14 @@ import { showDoc } from './mdDoc.js';
 const rano = window.rano;
 
 // ---------- 탭 ----------
-type TabName = 'chat' | 'board' | 'approvals' | 'outputs' | 'org';
-const TAB_NAMES: TabName[] = ['chat', 'board', 'approvals', 'outputs', 'org'];
+type TabName = 'chat' | 'board' | 'approvals' | 'outputs' | 'meetings' | 'org';
+const TAB_NAMES: TabName[] = ['chat', 'board', 'approvals', 'outputs', 'meetings', 'org'];
 const TAB_TITLES: Record<TabName, string> = {
   chat: '라노와 대화',
   board: '현황판',
   approvals: '승인함',
   outputs: '결과물함',
+  meetings: '회의',
   org: '조직',
 };
 const tabButtons: Record<TabName, HTMLButtonElement> = {
@@ -42,6 +44,7 @@ const tabButtons: Record<TabName, HTMLButtonElement> = {
   board: mustGet('tab-board'),
   approvals: mustGet('tab-approvals'),
   outputs: mustGet('tab-outputs'),
+  meetings: mustGet('tab-meetings'),
   org: mustGet('tab-org'),
 };
 const tabViews: Record<TabName, HTMLElement> = {
@@ -49,8 +52,10 @@ const tabViews: Record<TabName, HTMLElement> = {
   board: mustGet('view-board'),
   approvals: mustGet('view-approvals'),
   outputs: mustGet('view-outputs'),
+  meetings: mustGet('view-meetings'),
   org: mustGet('view-org'),
 };
+const meetings = new MeetingsView(tabViews.meetings, mustGet('meet-dot'));
 const approvalsBadge = mustGet<HTMLSpanElement>('approvals-badge');
 const boardDot = mustGet<HTMLSpanElement>('board-dot');
 const brandSub = mustGet<HTMLParagraphElement>('brand-sub');
@@ -72,6 +77,8 @@ function showTab(name: TabName): void {
     chatInput.focus();
   } else if (name === 'board') {
     board.shown();
+  } else if (name === 'meetings') {
+    meetings.shown();
   } else if (name === 'org') {
     org.shown(); // 조직 화면은 열 때마다 최신 목록으로 (고치던 화면은 그대로)
   } else {

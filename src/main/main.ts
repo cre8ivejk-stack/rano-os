@@ -1,5 +1,5 @@
 // 앱 본체: 창을 띄우고, 화면 ↔ 라노 세션 ↔ 미션 리포 리더 사이를 잇는다.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell, systemPreferences } from 'electron';
 import { homedir } from 'node:os';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { mb, scanTmp } from './admin/tmpCleanup.js';
@@ -60,6 +60,9 @@ import { registryList, autoSkills, setAutoSkills, initSkills, installSkill, inst
 import { attachmentDataUrl, attachmentFile, isImage, saveAttachments } from './engine/attachments.js';
 import { buildStatusNote } from './engine/ranoStatus.js';
 import { describeTerminalSessions, listTerminalSessions, type TerminalSession } from './mission/terminalSessions.js';
+import { MeetingStore } from './meeting/meetingStore.js';
+import { MEETING_CH, registerMeetingIpc } from './meeting/meetingIpc.js';
+import { helperPath, LiveTranscriber } from './meeting/transcriber.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,6 +77,7 @@ let mobile: TelegramBridge | null = null; // 휴대폰(텔레그램) 연결
 let widgets: WidgetStore | null = null; // 맞춤 조각 ① 화면 조각
 let autoTap: ((e: RanoUiEvent) => void) | null = null; // 맞춤 조각 ② 때맞춰 하는 일: 화면으로 가는 일에서 계기를 읽는다
 let autosForQuit: AutomationEngine | null = null;
+let meetingsForQuit: { close: () => void } | null = null; // 회의 탭: 앱을 끌 때 받아쓰기 프로그램을 끈다
 /** 이 자료가 바뀌면 화면 조각도 다시 채운다 */
 const WIDGET_FEEDS = new Set(['works', 'todos', 'approvals', 'outputs', 'mission']);
 
@@ -391,6 +395,28 @@ async function boot() {
   dispatcherForQuit = dispatcher;
 
   ipcMain.handle(IPC.loadHistory, async () => (await store.load()).messages);
+
+  // 회의 탭 (0.9.36): 마이크 소리를 맥 안에서 받아쓴다. 소리는 이 맥 밖으로 보내지 않는다
+  const meetingStore = new MeetingStore(path.join(config.rootDir, 'meetings'));
+  try {
+    meetingStore.closeInterrupted();
+  } catch (e) {
+    console.error('[meeting] 끊긴 회의 정리 실패:', e);
+  }
+  const transcribeBin = helperPath(app.getAppPath());
+  meetingsForQuit = registerMeetingIpc({
+    ipc: ipcMain,
+    store: meetingStore,
+    helper: { command: transcribeBin, args: ['--locale', 'ko-KR'] },
+    helperReady: () => LiveTranscriber.available(transcribeBin),
+    askMic: async () => {
+      if (process.platform !== 'darwin') return true;
+      if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return true;
+      return systemPreferences.askForMediaAccess('microphone').catch(() => false);
+    },
+    send: (e) => win?.webContents.send(MEETING_CH.event, e),
+  });
+
   // 보내기: 내 말을 저장·화면에 띄우면 바로 돌아간다(라노 답은 이벤트로 온다). 라노가 바빠도 보낼 수 있다
   ipcMain.handle(IPC.worksList, async () => works.list());
   ipcMain.handle(IPC.workRename, async (_e, id: unknown, name: unknown) => ({ ok: typeof id === 'string' && typeof name === 'string' && works.rename(id, name) }));
@@ -996,6 +1022,7 @@ app.whenReady().then(boot);
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
   autosForQuit?.stop();
+  meetingsForQuit?.close();
   dispatcherForQuit?.shutdown();
   for (const l of leadersForQuit) l.close?.();
 });

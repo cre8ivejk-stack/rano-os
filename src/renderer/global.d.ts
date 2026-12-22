@@ -660,7 +660,51 @@ interface RanoApi {
   todosUpdate(id: string, patch: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }): Promise<TodoItem[]>;
   todosMove(id: string, dir: -1 | 1): Promise<TodoItem[]>;
   todosRemove(id: string): Promise<TodoItem[]>;
+  // 회의 탭 (0.9.36)
+  meetingsList(): Promise<MeetingSummary[]>;
+  meetingGet(id: string): Promise<Meeting | null>;
+  meetingCreate(input: { title?: string; attendees?: string }): Promise<Meeting>;
+  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string }): Promise<Meeting | null>;
+  meetingStart(id: string): Promise<{ ok: boolean; message?: string }>;
+  meetingAudio(id: string, pcm: Uint8Array): void;
+  meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
+  onMeetingEvent(cb: (e: MeetingEvent) => void): () => void;
 }
+
+// ---- 회의 (0.9.36) ----
+type MeetingState = 'ready' | 'recording' | 'ended';
+interface MeetingSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+interface Meeting {
+  id: string;
+  title: string;
+  attendees: string;
+  consent: boolean;
+  notes: string;
+  state: MeetingState;
+  segments: MeetingSegment[];
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  interrupted?: boolean;
+}
+interface MeetingSummary {
+  id: string;
+  title: string;
+  state: MeetingState;
+  createdAt: string;
+  endedAt?: string;
+  lines: number;
+}
+type MeetingEvent =
+  | { meetingId: string; kind: 'status'; state: 'downloading' | 'ready' }
+  | { meetingId: string; kind: 'partial'; text: string }
+  | { meetingId: string; kind: 'final'; segment: MeetingSegment }
+  | { meetingId: string; kind: 'error'; message: string }
+  | { meetingId: string; kind: 'ended' };
 
 interface TaskFile {
   rel: string;

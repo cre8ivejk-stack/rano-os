@@ -27,6 +27,9 @@
             승인함<span class="tab-badge" id="approvals-badge" hidden></span>
           </button>
           <button type="button" class="tab" id="tab-outputs" role="tab" aria-selected="false" aria-controls="view-outputs">결과물함<span class="tab-badge" id="outputs-badge" hidden></span></button>
+          <button type="button" class="tab" id="tab-meetings" role="tab" aria-selected="false" aria-controls="view-meetings">
+            회의<span class="tab-dot tab-dot-rec" id="meet-dot" aria-label="녹음 중" hidden></span>
+          </button>
           <button type="button" class="tab" id="tab-org" role="tab" aria-selected="false" aria-controls="view-org">조직</button>
         </nav>
       </header>
@@ -149,6 +152,9 @@
           <div class="out-list" id="outputs-list"></div>
         </div>
       </main>
+
+      <!-- 회의: 대면 회의를 맥 안에서 받아쓰기 (0.9.36) -->
+      <main class="meet" id="view-meetings" role="tabpanel" aria-labelledby="tab-meetings" hidden></main>
 
       <!-- 조직: 미션 관리 · 인재풀 -->
       <main class="pane" id="view-org" role="tabpanel" aria-labelledby="tab-org" hidden>
