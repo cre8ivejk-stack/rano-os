@@ -429,6 +429,7 @@ interface ModelSettings {
   rano: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
   repoLeader: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
   image?: 'gemini' | 'off';
+  versions?: { kind: 'opus' | 'sonnet' | 'fable'; id: string; label: string }[]; // 고를 수 있는 버전 목록
 }
 
 interface MissionProposal {

@@ -196,19 +196,41 @@ export class SettingsButton {
     ] as const) {
       const cur = models[key];
       const sel = el('select', 'org-input org-select');
-      const opts: [string, string][] = [
+      // 모델마다 버전을 1~3개씩 묶어 보여 준다 (0.9.37). 고른 버전 이름 그대로 저장
+      const versions = models.versions ?? [];
+      const groups: ['opus' | 'sonnet' | 'fable', string][] = [
         ['opus', 'Opus · 꼼꼼하고 깊게'],
         ['sonnet', 'Sonnet · 빠르고 가볍게 (사용량 적음)'],
         ['fable', 'Fable · 가장 깊게 (가장 느리고 사용량 가장 많음)'],
       ];
-      if (cur.kind === 'other') opts.unshift(['keep', `지금 설정 그대로 (${cur.id || '알 수 없음'})`]);
-      for (const [value, text] of opts) {
+      const known = versions.length ? versions.some((v) => v.id === cur.id) : cur.kind !== 'other';
+      if (!known) {
         const o = el('option');
-        o.value = value;
-        o.textContent = text;
+        o.value = 'keep';
+        o.textContent = `지금 설정 그대로 (${cur.id || '알 수 없음'})`;
         sel.appendChild(o);
       }
-      sel.value = cur.kind === 'other' ? 'keep' : cur.kind;
+      for (const [kind, text] of groups) {
+        const list = versions.filter((v) => v.kind === kind);
+        if (!list.length) {
+          // 버전 목록을 못 받았을 때(옛 본체): 예전처럼 종류만
+          const o = el('option');
+          o.value = kind;
+          o.textContent = text;
+          sel.appendChild(o);
+          continue;
+        }
+        const g = el('optgroup') as HTMLOptGroupElement;
+        g.label = text;
+        list.forEach((v, i) => {
+          const o = el('option');
+          o.value = v.id;
+          o.textContent = i === 0 ? `${v.label} (최신)` : v.label;
+          g.appendChild(o);
+        });
+        sel.appendChild(g);
+      }
+      sel.value = !known ? 'keep' : versions.length ? cur.id : cur.kind;
       pick[key] = sel.value;
       sel.addEventListener('change', () => (pick[key] = sel.value));
       const box = el('div', 'org-field');

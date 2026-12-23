@@ -35,8 +35,22 @@ export function modelKindOf(id: string): ModelKind {
   return 'other';
 }
 
-/** 고른 종류 → 저장할 모델 이름. 지금 이름이 이미 그 종류면 그대로 둔다(정식 이름을 줄이지 않게). 'keep'·모르는 값이면 null */
+/** 설정 화면에서 고를 수 있는 모델 버전(종류마다 1~3개, 새 판이 위). 새 판이 나오면 여기에 한 줄 더한다 */
+export const MODEL_VERSIONS: readonly { kind: (typeof MODEL_KINDS)[number]; id: string; label: string }[] = [
+  { kind: 'opus', id: 'claude-opus-5-6', label: 'Opus 5.6' },
+  { kind: 'opus', id: 'claude-opus-5-5', label: 'Opus 5.5' },
+  { kind: 'opus', id: 'claude-opus-5', label: 'Opus 5' },
+  { kind: 'sonnet', id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { kind: 'sonnet', id: 'claude-sonnet-5', label: 'Sonnet 5' },
+  { kind: 'fable', id: 'claude-fable-5-2', label: 'Fable 5.2' },
+  { kind: 'fable', id: 'claude-fable-5-1', label: 'Fable 5.1' },
+];
+
+/** 고른 종류·버전 → 저장할 모델 이름. 목록에 있는 버전 이름이면 그 이름 그대로.
+ *  종류만 고르면 지금 이름이 이미 그 종류일 때 그대로 둔다(정식 이름을 줄이지 않게). 'keep'·모르는 값이면 null */
 export function modelIdFor(kind: unknown, current: string): string | null {
+  const ver = MODEL_VERSIONS.find((v) => v.id === kind);
+  if (ver) return ver.id;
   if (!(MODEL_KINDS as readonly unknown[]).includes(kind)) return null;
   const k = kind as (typeof MODEL_KINDS)[number];
   return modelKindOf(current) === k ? current : DEFAULT_MODEL_ID[k];

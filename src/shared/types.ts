@@ -149,6 +149,7 @@ export interface ModelSettings {
   rano: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
   repoLeader: { kind: 'opus' | 'sonnet' | 'fable' | 'other'; id: string };
   image: 'gemini' | 'off'; // 이미지 만들기를 맡을 AI (0.9.29, rano.json imageAI)
+  versions?: { kind: 'opus' | 'sonnet' | 'fable'; id: string; label: string }[]; // 고를 수 있는 버전 목록 (config.ts MODEL_VERSIONS)
 }
 
 /** 구역: 회사(~/work)와 개인(~/personal). 미션은 자기 구역 루트 아래 폴더만 쓰고, denyRead 는 그 구역 미션이 읽지도 쓰지도 못한다. */

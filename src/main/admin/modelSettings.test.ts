@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { MemoryServiceApi, RanoConfig } from '../../shared/types.js';
-import { loadConfig, modelIdFor, modelKindOf } from '../config.js';
+import { loadConfig, modelIdFor, modelKindOf, MODEL_KINDS, MODEL_VERSIONS } from '../config.js';
 import { createSetup } from '../setup.js';
 
 const fresh = (models?: Record<string, string>) => {
@@ -69,6 +69,23 @@ test('바뀐 게 없으면 파일을 다시 쓰지 않는다 / keep 은 지금 �
   assert.equal(config.models.rano, 'claude-haiku-4-5');
   assert.equal(saved().models.rano, 'claude-haiku-4-5');
   assert.equal(saved().models.repoLeader, 'sonnet');
+});
+
+test('버전을 고르면 그 이름 그대로 저장한다 (Opus 5.6 등, 종류마다 1~3개)', async () => {
+  assert.equal(modelIdFor('claude-opus-5-6', 'claude-opus-5-5'), 'claude-opus-5-6');
+  assert.equal(modelIdFor('claude-opus-5-5', 'claude-opus-5-6'), 'claude-opus-5-5');
+  assert.equal(modelIdFor('claude-fable-5-1', 'sonnet'), 'claude-fable-5-1');
+  assert.equal(modelIdFor('claude-opus-9-9', 'claude-opus-5-5'), null);
+  for (const k of MODEL_KINDS) {
+    const n = MODEL_VERSIONS.filter((v) => v.kind === k).length;
+    assert.ok(n >= 1 && n <= 3, `${k} 버전 수 ${n}`);
+  }
+  for (const v of MODEL_VERSIONS) assert.equal(modelKindOf(v.id), v.kind);
+  const { config, setup, saved } = fresh({ rano: 'claude-opus-5-5', repoLeader: 'claude-opus-5-5', member: 'claude-opus-5-5' });
+  const r = await setup.saveModels({ rano: 'claude-opus-5-6', repoLeader: 'keep' });
+  assert.equal(r.ok, true);
+  assert.equal(config.models.rano, 'claude-opus-5-6');
+  assert.deepEqual(saved().models, { rano: 'claude-opus-5-6', repoLeader: 'claude-opus-5-5', member: 'claude-opus-5-5' });
 });
 
 test('고를 수 없는 값은 저장하지 않는다', async () => {

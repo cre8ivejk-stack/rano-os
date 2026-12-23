@@ -6,7 +6,7 @@ import { mb, scanTmp } from './admin/tmpCleanup.js';
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultRootDir, loadConfig, modelKindOf } from './config.js';
+import { defaultRootDir, loadConfig, modelKindOf, MODEL_VERSIONS } from './config.js';
 import { defaultsDir, ensureDataHome } from './dataHome.js';
 import { randomUUID } from 'node:crypto';
 import { leadMsgIds, nameFromTask, roomNoteText, WorkStore, WorkTurn } from './engine/works.js';
@@ -945,7 +945,7 @@ async function boot() {
     if (raw.roleLabels && typeof raw.roleLabels === 'object')
       for (const [k, v] of Object.entries(raw.roleLabels as Record<string, unknown>)) if (typeof v === 'string' && v.trim()) roleLabels[k] = v.trim().slice(0, 30);
     const model = (id: string) => ({ kind: modelKindOf(id), id });
-    return { roleLabels, zones: zoneText(config), version: app.getVersion(), models: { rano: model(config.models.rano), repoLeader: model(config.models.repoLeader), image: imageAIFrom(config.raw) } };
+    return { roleLabels, zones: zoneText(config), version: app.getVersion(), models: { rano: model(config.models.rano), repoLeader: model(config.models.repoLeader), image: imageAIFrom(config.raw), versions: MODEL_VERSIONS.map((v) => ({ ...v })) } };
   });
   ipcMain.handle(IPC.orgRestart, () => {
     // 기다리던 과제는 대기열 기록으로 다음 실행 때 이어 간다 (before-quit 에서 정리)
