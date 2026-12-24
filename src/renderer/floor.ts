@@ -1,29 +1,59 @@
-// 현황판의 사무실: 미션마다 방 하나. 일하는 방은 크게 맨 앞에, 쉬는 방은 작고 어둡게.
-// 방 안의 도트 사람들이 상태에 따라 움직이고(타자·돋보기·손 들기·졸기), 말풍선에 과제 제목과 걸린 시간이 보인다.
-// 승인을 기다리는 방에서는 일반 명령·폴더 밖 쓰기만 그 자리에서 승인·반려하고, 커밋·지우기 등은 빨간 표와 [열어서 정하기]로 승인함에서 본다.
+// 현황판의 사무실: 큰 방 하나에 모두 모이고, 미션마다 파티션 한 칸을 쓴다(한 층에 여섯 칸, 넘으면 2층).
+// 일하는 리더와 팀원은 자기 칸에 서고, 쉬는 리더는 가운데 광장을 돌아다니며 혼잣말을 한다. 말풍선 색으로 상태를 나눈다.
+// 승인을 기다리는 과제는 사무실 아래 띠에서 일반 명령·폴더 밖 쓰기만 그 자리에서 승인·반려하고, 커밋·지우기 등은 빨간 표와 [열어서 정하기]로 승인함에서 본다.
 import { canQuickApprove, carefulTag, commandOf, filesOf } from './approvalSafety.js';
 import { el, formatTime, roleLabel } from './dom.js';
+import { BELL_SPOT, BOOTHS, LAMP_SPOT, NODES, PLAN_H, PLAN_W, RANO_SPOT, REST_NODES, SHELF_SPOT, distance, route, type Point } from './floorPlan.js';
 
-type ActorKind = 'lead' | 'member' | 'rano' | 'cat';
-type ActorState = 'type' | 'review' | 'wait' | 'sleep' | 'rest' | 'idle';
+type ActorState = 'type' | 'review' | 'wait' | 'rest';
+type SayKind = 'ok' | 'warn' | 'work' | 'think';
+interface Say {
+  kind: SayKind;
+  title: string;
+  sub?: string;
+}
+interface ActorSpec {
+  key: string;
+  sprite: number;
+  name: string;
+  state: ActorState;
+  say?: Say;
+  spot?: Point; // 정해진 자리. 없으면 광장을 돌아다닌다
+  home?: Point; // 쉴 때 들를 수 있는 자기 칸
+  missionId?: string;
+  selected?: boolean;
+  hint: string;
+}
+interface Actor {
+  spec: ActorSpec;
+  node: HTMLElement;
+  tag: HTMLElement;
+  at: Point;
+  rest: string | null; // 쉬는 점 이름(자기 칸이면 'home')
+  timer: number | null; // 걷는 중이면 다음 걸음 예약
+  think: Say | null;
+  thinkTimer: number | null;
+}
 
-const S = 3; // 도트 한 칸 크기(px)
-const GW = 18;
-const GH = 20;
-const FRAME_MS = 380;
-const DONE_GLOW_MS = 90_000; // 과제가 끝난 방에 고양이가 머무는 시간
+const PER_FLOOR = BOOTHS.length;
+const DONE_GLOW_MS = 90_000; // 끝난 뒤 "끝났어요" 말풍선이 머무는 시간
 const CONFETTI_MS = 2600;
+const ROAM_MS = 3200;
+const WALK_MS_PER_PX = 20;
 
-/** 방 색(바닥·벽). 미션 순서대로 돌려 쓴다 */
-const ROOM_COLORS: [string, string][] = [
-  ['#f0e2c8', '#e3cfa6'],
-  ['#dde8f2', '#bcd0e2'],
-  ['#e3ead9', '#c5d3b3'],
-  ['#eedfe9', '#dcc3d4'],
-  ['#e9e4d6', '#d3ccb6'],
-  ['#dfe9e8', '#bdd3d0'],
+// 캐릭터 그림(assets/office/people.webp, 5칸×2줄): 0 안경 1 단발 2 모자 3 긴 머리 4 곱슬머리 5 고양이 6 토끼 7 곰 8 여우 9 부엉이
+const LEADERS = [0, 5, 6, 2, 8, 3];
+const MEMBERS = [1, 7, 3];
+const REVIEWER = 9;
+const RANO = 4;
+
+// 쉬는 리더의 혼잣말(앱에 넣어 둔 문장이라 사용량이 들지 않는다)
+const THOUGHTS = [
+  '풀냄새 맡으러 가요.', '한 바퀴 돌고 올게요!', '커피 한 잔 할까?', '책 좀 골라 볼까?', '꽃향기가 너무 좋아~', '우아하게 걸어 볼까?',
+  '소파가 폭신하네.', '화분에 물 줘야지.', '다음 일은 뭘까?', '기지개 쭉~', '오늘 원두 향 좋다.', '책상 정리나 할까?',
 ];
-const SHIRTS = ['#33598c', '#b0683c', '#6b7f4f', '#8a6fb0', '#3f6b5c', '#a14f5f'];
+const DAY_THOUGHTS = ['창밖이 참 좋네~', '햇살이 따뜻해요.'];
+const NIGHT_THOUGHTS = ['밤공기가 좋네요.', '별이 떴어요.', '하암~ 졸려요.'];
 
 function minutesSince(iso: string): number {
   return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
@@ -32,95 +62,8 @@ function elapsedText(iso: string): string {
   const m = minutesSince(iso);
   return m < 1 ? '방금 시작' : m < 60 ? `${m}분째` : `${Math.floor(m / 60)}시간 ${m % 60}분째`;
 }
-
-function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, col: string) {
-  ctx.fillStyle = col;
-  ctx.fillRect(x * S, y * S, w * S, h * S);
-}
-
-function drawPerson(ctx: CanvasRenderingContext2D, kind: ActorKind, state: ActorState, col: string, f: number) {
-  const bob = state === 'type' && f % 2 ? 1 : 0;
-  const y = state === 'sleep' ? 4 : 2 + bob;
-  const skin = '#f0c8a0';
-  const hair = '#3a2a1e';
-  const line = '#2b2b2b';
-  px(ctx, 6, y, 6, 6, skin);
-  px(ctx, 6, y, 6, 2, hair);
-  px(ctx, 5, y + 1, 1, 3, hair);
-  px(ctx, 12, y + 1, 1, 3, hair);
-  if (state === 'sleep') {
-    px(ctx, 7, y + 4, 2, 1, line);
-    px(ctx, 10, y + 4, 2, 1, line);
-  } else if (f % 8 !== 7) {
-    px(ctx, 7, y + 3, 1, 1, line);
-    px(ctx, 10, y + 3, 1, 1, line);
-  }
-  if (kind === 'lead') {
-    px(ctx, 6, y - 2, 6, 2, '#e0a92b');
-    px(ctx, 6, y - 3, 1, 1, '#e0a92b');
-    px(ctx, 8, y - 3, 2, 1, '#e0a92b');
-    px(ctx, 11, y - 3, 1, 1, '#e0a92b');
-  }
-  if (kind === 'rano') {
-    // 머리띠 전화기
-    px(ctx, 5, y + 2, 1, 2, line);
-    px(ctx, 12, y + 2, 1, 2, line);
-    px(ctx, 5, y - 1, 8, 1, line);
-  }
-  px(ctx, 5, y + 6, 8, 6, state === 'rest' ? '#a9a8a2' : col);
-  if (state === 'type') {
-    px(ctx, 4, y + 8 + (f % 2), 1, 3, skin);
-    px(ctx, 13, y + 9 - (f % 2), 1, 3, skin);
-  } else if (state === 'wait') {
-    px(ctx, 13, y + 2 - (f % 2), 1, 5, skin);
-    px(ctx, 4, y + 8, 1, 3, skin);
-  } else if (state === 'review') {
-    const d = f % 2;
-    px(ctx, 13, y + 6, 1, 3, skin);
-    px(ctx, 14, y + 3 + d, 3, 3, '#9fd0e8');
-    px(ctx, 14, y + 3 + d, 3, 1, line);
-    px(ctx, 14, y + 5 + d, 3, 1, line);
-    px(ctx, 14, y + 3 + d, 1, 3, line);
-    px(ctx, 16, y + 3 + d, 1, 3, line);
-    px(ctx, 15, y + 6 + d, 1, 2, line);
-    px(ctx, 4, y + 8, 1, 3, skin);
-  } else {
-    px(ctx, 4, y + 8, 1, 3, skin);
-    px(ctx, 13, y + 8, 1, 3, skin);
-  }
-  // 책상과 모니터(사람 앞)
-  px(ctx, 1, 15, 16, 2, '#a8743f');
-  px(ctx, 1, 17, 16, 1, '#7d5226');
-  px(ctx, 2, 18, 1, 2, '#7d5226');
-  px(ctx, 15, 18, 1, 2, '#7d5226');
-  px(ctx, 6, 11, 6, 4, line);
-  px(ctx, 7, 12, 4, 2, state === 'sleep' || state === 'rest' || state === 'idle' ? '#44484f' : f % 4 < 2 ? '#bfe8c8' : '#d8f2dd');
-}
-
-function drawCat(ctx: CanvasRenderingContext2D, col: string, f: number) {
-  const line = '#2b2b2b';
-  const t = f % 4 < 2 ? 0 : 1;
-  px(ctx, 4, 12, 9, 5, col);
-  px(ctx, 11, 8, 5, 5, col);
-  px(ctx, 11, 7, 1, 1, col);
-  px(ctx, 15, 7, 1, 1, col);
-  px(ctx, 12, 10, 1, 1, line);
-  px(ctx, 14, 10, 1, 1, line);
-  px(ctx, 2, 10 + t, 2, 1, col);
-  px(ctx, 3, 11 + t, 1, 2, col);
-  px(ctx, 5, 17, 2, 2, col);
-  px(ctx, 10, 17, 2, 2, col);
-}
-
-function actorCanvas(kind: ActorKind, state: ActorState, color: string): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.className = 'fl-actor';
-  c.width = GW * S;
-  c.height = GH * S;
-  c.dataset.kind = kind;
-  c.dataset.state = state;
-  c.dataset.color = color;
-  return c;
+function short(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 export class FloorView {
@@ -131,14 +74,20 @@ export class FloorView {
   private ranoBusy = false;
   private visible = false;
   private selected: string | null = null;
-  private frame = 0;
-  private animTimer: number | null = null;
+  private page = 0; // 보고 있는 층(0 이 1층)
+  private roamTimer: number | null = null;
   private clockTimer: number | null = null;
   private busy = new Set<string>(); // 승인·반려를 보내는 중인 카드
   private prevRunning = new Map<string, Set<string>>(); // 미션 → 지난번에 돌던 과제 id
   private lastDone = new Map<string, number>(); // 미션 → 과제가 끝난 시각(ms)
   private confetti = new Map<string, number>(); // 미션 → 폭죽을 터뜨린 시각(ms)
+  private actors = new Map<string, Actor>();
   private readonly still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+  private readonly sumEl = el('div', 'fl-sum');
+  private readonly stageEl = el('div', 'fl-stage');
+  private readonly fixedEl = el('div', 'fl-fixed'); // 이름판·불빛·창구: 그릴 때마다 새로
+  private readonly barsEl = el('div', 'fl-bars');
 
   /** 미션이 없을 때 "+ 새 미션"을 보일지 */
   showVacant = true;
@@ -150,10 +99,14 @@ export class FloorView {
 
   constructor(private readonly root: HTMLElement) {
     root.classList.add('floor');
+    const lamp = el('div', 'fl-lamp');
+    this.put(lamp, LAMP_SPOT);
+    this.stageEl.append(el('div', 'fl-sky'), lamp, this.fixedEl);
+    root.replaceChildren(this.sumEl, this.stageEl, this.barsEl);
   }
 
   update(statuses: MissionStatus[]): void {
-    // 과제가 끝난 방을 알아챈다(폭죽·고양이)
+    // 과제가 끝난 칸을 알아챈다(폭죽·끝났어요 말풍선)
     for (const s of statuses) {
       const now = new Set(this.runningOf(s).map((t) => t.id));
       const before = this.prevRunning.get(s.missionId);
@@ -178,7 +131,7 @@ export class FloorView {
     this.render();
   }
 
-  /** 결과물 기록: 진열장 숫자와 "오늘 끝난 과제" */
+  /** 결과물 기록: 책장 숫자와 "오늘 끝난 과제" */
   setOutputs(items: TaskOutput[]): void {
     if (!Array.isArray(items)) return;
     const today = new Date().toDateString();
@@ -201,17 +154,19 @@ export class FloorView {
   setSelected(id: string | null): void {
     if (this.selected === id) return;
     this.selected = id;
+    const i = this.statuses.findIndex((s) => s.missionId === id);
+    if (i >= 0) this.page = Math.floor(i / PER_FLOOR); // 고른 미션이 있는 층으로
     this.render();
   }
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    if (visible && !this.still && this.animTimer === null) this.animTimer = window.setInterval(() => this.tick(), FRAME_MS);
-    if (!visible && this.animTimer !== null) {
-      window.clearInterval(this.animTimer);
-      this.animTimer = null;
+    if (visible && !this.still && this.roamTimer === null) this.roamTimer = window.setInterval(() => this.roam(), ROAM_MS);
+    if (!visible && this.roamTimer !== null) {
+      window.clearInterval(this.roamTimer);
+      this.roamTimer = null;
     }
-    // 걸린 시간·커피잔·창밖은 30초마다 새로
+    // 걸린 시간·창밖은 30초마다 새로
     if (visible && this.clockTimer === null) this.clockTimer = window.setInterval(() => this.render(), 30_000);
     if (!visible && this.clockTimer !== null) {
       window.clearInterval(this.clockTimer);
@@ -224,24 +179,13 @@ export class FloorView {
     return s.running?.length ? s.running : s.leaderState === 'working' && s.currentTask?.status === 'running' ? [s.currentTask] : [];
   }
 
-  private tick() {
-    this.frame++;
-    this.paint();
+  private pendingOf(missionId: string): ApprovalRequest[] {
+    return this.pending.filter((a) => a.missionId === missionId);
   }
 
-  private paint() {
-    for (const c of Array.from(this.root.querySelectorAll<HTMLCanvasElement>('canvas.fl-actor'))) {
-      const ctx = c.getContext('2d');
-      if (!ctx) continue;
-      ctx.clearRect(0, 0, c.width, c.height);
-      if (c.dataset.kind === 'cat') drawCat(ctx, c.dataset.color ?? '#e39a4a', this.frame);
-      else drawPerson(ctx, (c.dataset.kind as ActorKind) ?? 'member', (c.dataset.state as ActorState) ?? 'idle', c.dataset.color ?? '#33598c', this.frame);
-    }
-  }
-
-  private sky(): string {
+  private sky(): 'day' | 'dusk' | 'night' {
     const h = new Date().getHours();
-    return h >= 7 && h < 17 ? '#bfe0f5' : h >= 17 && h < 20 ? '#f3b98a' : '#2c3560';
+    return h >= 7 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
   }
 
   private async decide(a: ApprovalRequest, decision: 'approve' | 'reject') {
@@ -257,158 +201,316 @@ export class FloorView {
     this.render();
   }
 
-  private seat(canvas: HTMLCanvasElement, name: string, say?: { title: string; sub: string }, mark?: 'bang' | 'zzz'): HTMLElement {
-    const seat = el('div', 'fl-seat');
-    if (say) {
-      const b = el('div', 'fl-say');
-      b.appendChild(el('span', 'fl-say-title', say.title));
-      b.appendChild(el('small', undefined, say.sub));
-      seat.appendChild(b);
-    }
-    const body = el('div', 'fl-body');
-    if (mark === 'bang') body.appendChild(el('span', 'fl-bang', '!'));
-    if (mark === 'zzz') body.appendChild(el('span', 'fl-zzz', 'z Z'));
-    body.appendChild(canvas);
-    seat.appendChild(body);
-    seat.appendChild(el('span', 'fl-who', name));
-    return seat;
+  // ---------- 캐릭터 ----------
+  private put(node: HTMLElement, [x, y]: Point) {
+    node.style.left = `${(x / PLAN_W) * 100}%`;
+    node.style.top = `${(y / PLAN_H) * 100}%`;
   }
 
-  private room(s: MissionStatus, index: number): HTMLElement {
-    const running = this.runningOf(s);
-    const working = running.length > 0;
-    const mine = this.pending.filter((a) => a.missionId === s.missionId);
-    const [fl, wl] = ROOM_COLORS[index % ROOM_COLORS.length];
-    const shirt = SHIRTS[index % SHIRTS.length];
-    const room = el('div', `fl-room${working ? ' fl-wide' : ' fl-dark'}${s.missionId === this.selected ? ' fl-sel' : ''}`);
-    room.style.setProperty('--fl', fl);
-    room.style.setProperty('--wl', wl);
-    room.dataset.mission = s.missionId;
-    room.tabIndex = 0;
-    room.setAttribute('role', 'button');
-    room.setAttribute('aria-label', `${s.name} 방. 누르면 자세한 내용과 리더 대화가 열려요`);
-    room.addEventListener('click', () => this.onLeaderClick(s.missionId));
-    room.addEventListener('keydown', (e) => {
-      if (e.target === room && (e.key === 'Enter' || e.key === ' ')) {
-        e.preventDefault();
-        this.onLeaderClick(s.missionId);
-      }
-    });
+  private place(a: Actor, p: Point, ms: number) {
+    a.node.style.transition = ms ? `left ${ms}ms linear, top ${ms}ms linear` : 'none';
+    a.node.style.zIndex = String(Math.round(Math.max(p[1], ms ? a.at[1] : 0)));
+    this.put(a.node, p);
+    a.at = p;
+  }
 
-    const wall = el('div', 'fl-wall');
-    wall.appendChild(el('b', undefined, s.name));
-    wall.appendChild(el('span', `fl-pill${working ? ' run' : ''}`, working ? (running.length > 1 ? `리더 ${running.length}명 일하는 중` : '리더 일하는 중') : '쉬는 중'));
-    if (mine.length) wall.appendChild(el('span', 'fl-pill wait', `승인 대기 ${mine.length}`));
-    if (s.queued?.length) wall.appendChild(el('span', 'fl-pill', `다음 과제 ${s.queued.length}`));
-    wall.appendChild(el('span', 'fl-sp'));
-    wall.appendChild(el('span', 'fl-win'));
-    if (working) wall.appendChild(el('span', 'fl-win'));
-    room.appendChild(wall);
+  /** 걷는 도중이면 지금 보이는 자리에서 멈춘다 */
+  private halt(a: Actor) {
+    if (a.timer === null) return;
+    window.clearTimeout(a.timer);
+    a.timer = null;
+    const w = this.stageEl.clientWidth;
+    const h = this.stageEl.clientHeight;
+    if (w && h) this.place(a, [(a.node.offsetLeft / w) * PLAN_W, (a.node.offsetTop / h) * PLAN_H], 0);
+    a.node.classList.remove('fl-walk');
+  }
 
-    const floor = el('div', 'fl-floor');
-    if (working) {
-      running.forEach((t, i) => {
-        const waiting = mine.some((a) => a.taskId === t.id) || (running.length === 1 && mine.length > 0);
-        const members = (s.members ?? []).filter((m) => (m.taskId ? m.taskId === t.id : i === 0));
-        const busyMembers = members.filter((m) => m.state === 'working' || m.state === 'reviewing');
-        const what = waiting ? '승인 기다리는 중' : busyMembers.some((m) => m.state === 'reviewing') ? '검수 중' : busyMembers.length ? `팀원 ${busyMembers.length}명 작업 중` : '';
-        const group = el('div', 'fl-group');
-        group.appendChild(
-          this.seat(
-            actorCanvas('lead', waiting ? 'wait' : 'type', shirt),
-            running.length > 1 ? `리더 ${i + 1}` : '리더',
-            { title: t.title, sub: `${elapsedText(t.startedAt)}${what ? ` · ${what}` : ''}` },
-            waiting ? 'bang' : undefined,
-          ),
-        );
-        // 오래 걸리면 커피잔: 10분마다 하나(여섯 개까지)
-        const cups = Math.min(6, Math.floor(minutesSince(t.startedAt) / 10));
-        if (cups) {
-          const box = el('div', 'fl-cups');
-          box.title = `${elapsedText(t.startedAt)} (10분마다 커피잔 하나)`;
-          for (let n = 0; n < cups; n++) box.appendChild(el('span', 'fl-cup'));
-          group.appendChild(box);
-        }
-        for (const m of members.slice(0, 6)) {
-          const st: ActorState = m.state === 'working' ? 'type' : m.state === 'reviewing' ? 'review' : 'rest';
-          const label = roleLabel(m.role) || m.role;
-          const stateText = m.state === 'working' ? '작업 중' : m.state === 'reviewing' ? '검수 중' : m.state === 'done' ? '끝남' : '대기';
-          group.appendChild(this.seat(actorCanvas('member', st, m.state === 'reviewing' ? '#3f6b5c' : '#8a6fb0'), `${label} · ${stateText}`));
-        }
-        floor.appendChild(group);
-      });
-    } else {
-      floor.appendChild(this.seat(actorCanvas('lead', 'sleep', shirt), '리더', undefined, 'zzz'));
-      const last = s.currentTask;
-      if (last) {
-        const b = el('div', 'fl-say fl-last');
-        b.appendChild(el('span', 'fl-say-title', `마지막: ${last.title.length > 48 ? `${last.title.slice(0, 48)}…` : last.title}`));
-        b.appendChild(el('small', undefined, last.endedAt ? `${formatTime(last.endedAt)} ${last.status === 'failed' ? '중단' : '끝남'}` : last.status === 'failed' ? '중단' : ''));
-        floor.appendChild(b);
-      }
+  private walk(a: Actor, path: Point[]) {
+    const next = path.shift();
+    if (!next) {
+      a.timer = null;
+      a.node.classList.remove('fl-walk', 'fl-flip');
+      return;
     }
-    // 방금 끝난 방: 고양이가 와 있고, 폭죽이 잠깐 터진다
-    const doneAt = this.lastDone.get(s.missionId) ?? 0;
-    const props = el('div', 'fl-props');
-    if (Date.now() - doneAt < DONE_GLOW_MS) props.appendChild(actorCanvas('cat', 'idle', '#e39a4a'));
-    props.appendChild(el('span', 'fl-plant'));
-    floor.appendChild(props);
-    if (!this.still && Date.now() - (this.confetti.get(s.missionId) ?? 0) < CONFETTI_MS) {
+    const ms = Math.max(120, distance(a.at, next) * WALK_MS_PER_PX);
+    a.node.classList.add('fl-walk');
+    a.node.classList.toggle('fl-flip', next[0] > a.at[0]); // 그림은 왼쪽을 본다
+    this.place(a, next, ms);
+    a.timer = window.setTimeout(() => this.walk(a, path), ms);
+  }
+
+  private goTo(a: Actor, p: Point) {
+    this.halt(a);
+    if (distance(a.at, p) < 2) return;
+    if (this.still) this.place(a, p, 0);
+    else {
+      void a.node.offsetWidth; // 멈춘 자리에서 다시 걷기 시작하도록
+      this.walk(a, route(a.at, p));
+    }
+  }
+
+  private freeRest(): string {
+    const taken = new Set([...this.actors.values()].map((a) => a.rest));
+    return REST_NODES.find((k) => !taken.has(k)) ?? REST_NODES[0];
+  }
+
+  /** 쉬는 리더 한 명이 옆 자리로 걸어가며 가끔 혼잣말을 한다 */
+  private roam() {
+    const idle = [...this.actors.values()].filter((a) => a.rest && a.timer === null);
+    if (!idle.length) return;
+    const a = idle[Math.floor(Math.random() * idle.length)];
+    // 가까운 빈자리 세 곳이나 자기 칸 가운데 하나로
+    const taken = new Set([...this.actors.values()].map((x) => x.rest));
+    const options = REST_NODES.filter((k) => !taken.has(k)).sort((x, y) => distance(NODES[x], a.at) - distance(NODES[y], a.at)).slice(0, 3);
+    if (a.spec.home && a.rest !== 'home') options.push('home');
+    if (options.length) {
+      a.rest = options[Math.floor(Math.random() * options.length)];
+      this.goTo(a, a.rest === 'home' && a.spec.home ? a.spec.home : NODES[a.rest]);
+    }
+    if (!a.spec.say && Math.random() < 0.6) {
+      const pool = [...THOUGHTS, ...(this.sky() === 'day' ? DAY_THOUGHTS : this.sky() === 'night' ? NIGHT_THOUGHTS : [])];
+      a.think = { kind: 'think', title: pool[Math.floor(Math.random() * pool.length)] };
+      this.drawSay(a);
+      if (a.thinkTimer !== null) window.clearTimeout(a.thinkTimer);
+      a.thinkTimer = window.setTimeout(() => {
+        a.think = null;
+        a.thinkTimer = null;
+        this.drawSay(a);
+      }, 5200);
+    }
+  }
+
+  private drawSay(a: Actor) {
+    const say = a.spec.say ?? a.think;
+    const text = say ? `${say.kind}|${say.title}|${say.sub ?? ''}` : '';
+    if (a.node.dataset.say === text) return;
+    a.node.dataset.say = text;
+    a.node.querySelector('.fl-say')?.remove();
+    if (!say) return;
+    const b = el('div', `fl-say fl-say-${say.kind}`);
+    b.appendChild(el('span', 'fl-say-title', say.title));
+    if (say.sub) b.appendChild(el('small', undefined, say.sub));
+    a.node.appendChild(b);
+  }
+
+  private newActor(spec: ActorSpec): Actor {
+    const node = el('div', 'fl-actor');
+    const tag = el('span', 'fl-tag');
+    const body = el('span', 'fl-person');
+    body.style.setProperty('--col', String(spec.sprite % 5));
+    body.style.setProperty('--row', String(Math.floor(spec.sprite / 5)));
+    node.append(el('span', 'fl-shade'), el('span', 'fl-ring'), body, tag);
+    const id = spec.missionId;
+    if (id) {
+      node.tabIndex = 0;
+      node.setAttribute('role', 'button');
+      node.addEventListener('click', () => this.onLeaderClick(id));
+      node.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        this.onLeaderClick(id);
+      });
+    }
+    return { spec, node, tag, at: [0, 0], rest: null, timer: null, think: null, thinkTimer: null };
+  }
+
+  private dropActor(key: string, a: Actor) {
+    if (a.timer !== null) window.clearTimeout(a.timer);
+    if (a.thinkTimer !== null) window.clearTimeout(a.thinkTimer);
+    a.node.remove();
+    this.actors.delete(key);
+  }
+
+  /** 있는 사람은 그대로 두고 상태만 바꾼다(걷던 사람이 끊기지 않게) */
+  private syncActors(specs: ActorSpec[]) {
+    const keep = new Set(specs.map((s) => s.key));
+    for (const [key, a] of [...this.actors]) if (!keep.has(key)) this.dropActor(key, a);
+    for (const spec of specs) {
+      let a = this.actors.get(spec.key);
+      const isNew = !a;
+      if (!a) {
+        a = this.newActor(spec);
+        this.actors.set(spec.key, a);
+        this.stageEl.appendChild(a.node);
+      }
+      a.spec = spec;
+      if (spec.spot) {
+        const moved = a.rest !== null || distance(a.at, spec.spot) >= 2;
+        a.rest = null;
+        a.think = null;
+        if (isNew) this.place(a, spec.spot, 0);
+        else if (moved) this.goTo(a, spec.spot);
+      } else if (!a.rest) {
+        a.rest = this.freeRest();
+        if (isNew) this.place(a, NODES[a.rest], 0);
+        else this.goTo(a, NODES[a.rest]);
+      }
+      a.node.dataset.state = spec.state;
+      a.node.classList.toggle('fl-sel', !!spec.selected);
+      a.node.title = spec.hint;
+      if (spec.missionId) a.node.setAttribute('aria-label', `${spec.name}. ${spec.hint}. 누르면 자세한 내용과 리더 대화가 열려요`);
+      if (a.tag.textContent !== spec.name) a.tag.textContent = spec.name;
+      this.drawSay(a);
+    }
+  }
+
+  // ---------- 미션 한 칸 ----------
+  private missionActors(s: MissionStatus, index: number): { specs: ActorSpec[]; hidden: number } {
+    const booth = BOOTHS[index % PER_FLOOR];
+    const running = this.runningOf(s);
+    const mine = this.pendingOf(s.missionId);
+    const sprite = LEADERS[index % LEADERS.length];
+    const selected = s.missionId === this.selected;
+    const name = short(s.name, 12);
+    const lead = `lead:${s.missionId}`;
+
+    if (!running.length) {
+      const last = s.currentTask;
+      const lastText = last ? `마지막 과제: ${last.title}${last.endedAt ? ` (${formatTime(last.endedAt)} ${last.status === 'failed' ? '중단' : '끝남'})` : ''}` : '아직 한 과제가 없어요';
+      const justDone = Date.now() - (this.lastDone.get(s.missionId) ?? 0) < DONE_GLOW_MS;
+      const say: Say | undefined = mine.length
+        ? { kind: 'warn', title: '! 승인 대기!' }
+        : justDone && last
+          ? { kind: 'ok', title: '✔ 끝났어요!', sub: short(last.title, 24) }
+          : undefined;
+      return { specs: [{ key: lead, sprite, name: `☕ ${name}`, state: mine.length ? 'wait' : 'rest', say, spot: mine.length ? booth.lead : undefined, home: booth.lead, missionId: s.missionId, selected, hint: `쉬는 중. ${lastText}` }], hidden: 0 };
+    }
+
+    const leaders: ActorSpec[] = [];
+    const members: ActorSpec[] = [];
+    running.forEach((t, i) => {
+      const waiting = mine.some((a) => a.taskId === t.id) || (running.length === 1 && mine.length > 0);
+      const team = (s.members ?? []).filter((m) => (m.taskId ? m.taskId === t.id : i === 0));
+      const active = team.filter((m) => m.state === 'working' || m.state === 'reviewing');
+      const what = active.some((m) => m.state === 'reviewing') ? '검수 중' : active.length ? `팀원 ${active.length}명 작업 중` : '';
+      const time = `${elapsedText(t.startedAt)}${what ? ` · ${what}` : ''}`;
+      leaders.push({
+        key: i ? `${lead}:${t.id}` : lead,
+        sprite,
+        name: `👑 ${name}${running.length > 1 ? ` ${i + 1}` : ''}`,
+        state: waiting ? 'wait' : 'type',
+        say: waiting ? { kind: 'warn', title: '! 승인 대기!', sub: running.length > 1 ? undefined : short(t.title, 24) } : { kind: 'work', title: short(t.title, 24), sub: running.length > 1 ? undefined : time },
+        missionId: s.missionId,
+        selected,
+        hint: `${t.title} (${time}${waiting ? ' · 승인 기다리는 중' : ''})`,
+      });
+      team.forEach((m, k) => {
+        const reviewing = m.state === 'reviewing';
+        const label = roleLabel(m.role) || m.role;
+        const icon = m.state === 'working' ? '🔧' : reviewing ? '🔍' : m.state === 'done' ? '✔' : '⏸';
+        const stateText = m.state === 'working' ? '작업 중' : reviewing ? '검수 중' : m.state === 'done' ? '끝남' : '대기';
+        members.push({
+          key: `member:${s.missionId}:${t.id}:${k}:${m.role}`,
+          sprite: reviewing || /review/i.test(m.role) ? REVIEWER : MEMBERS[k % MEMBERS.length],
+          name: `${icon} ${short(label, 8)}`,
+          state: m.state === 'working' ? 'type' : reviewing ? 'review' : 'rest',
+          missionId: s.missionId,
+          hint: `${label} · ${stateText}${m.task ? `: ${m.task}` : ''}`,
+        });
+      });
+    });
+    // 자리는 리더 → 일하는 팀원 → 나머지 순서. 모자라거나, 리더가 둘 이상이라 붐비면 나머지는 이름판에 "+N명"으로 보인다
+    const free = [...booth.team];
+    const specs: ActorSpec[] = [];
+    leaders.forEach((x, i) => {
+      const spot = i ? free.pop() : booth.lead;
+      if (spot) specs.push({ ...x, spot });
+    });
+    for (const x of [...members.filter((m) => m.state !== 'rest'), ...(leaders.length > 1 ? [] : members.filter((m) => m.state === 'rest'))]) {
+      const spot = free.shift();
+      if (spot) specs.push({ ...x, spot });
+    }
+    return { specs, hidden: leaders.length + members.length - specs.length };
+  }
+
+  private drawBooth(s: MissionStatus, index: number, hidden: number) {
+    const booth = BOOTHS[index % PER_FLOOR];
+    const working = this.runningOf(s).length > 0;
+    if (working) {
+      const glow = el('span', 'fl-glow');
+      glow.style.setProperty('--c', booth.color);
+      this.put(glow, booth.rug);
+      this.fixedEl.appendChild(glow);
+    }
+    const plate = el('button', `fl-plate${working ? ' on' : ''}${s.missionId === this.selected ? ' fl-sel' : ''}`);
+    plate.type = 'button';
+    plate.dataset.key = `plate:${s.missionId}`;
+    plate.style.setProperty('--c', booth.color);
+    plate.appendChild(el('b', undefined, short(s.name, 14)));
+    const extra = [hidden ? `+${hidden}명` : '', s.queued?.length ? `다음 ${s.queued.length}` : ''].filter(Boolean).join(' · ');
+    if (extra) plate.appendChild(el('small', undefined, extra));
+    plate.title = `${s.name} · ${working ? '일하는 중' : '쉬는 중'}${s.queued?.length ? ` · 다음 과제 ${s.queued.length}건` : ''}`;
+    plate.addEventListener('click', () => this.onLeaderClick(s.missionId));
+    this.put(plate, booth.plate);
+    this.fixedEl.appendChild(plate);
+
+    const since = Date.now() - (this.confetti.get(s.missionId) ?? 0);
+    if (!this.still && since < CONFETTI_MS) {
       const burst = el('div', 'fl-confetti');
       for (let n = 0; n < 14; n++) {
         const p = el('i');
         p.style.setProperty('--x', `${(n * 37) % 100}%`);
-        p.style.setProperty('--d', `${(n % 5) * 0.12}s`);
+        p.style.setProperty('--d', `${(n % 5) * 0.12 - since / 1000}s`); // 다시 그려도 처음부터 터지지 않게
         p.style.setProperty('--c', ['#e0a92b', '#c96a4a', '#5d8fbf', '#6fa06a'][n % 4]);
         burst.appendChild(p);
       }
-      room.appendChild(burst);
+      this.put(burst, booth.rug);
+      this.fixedEl.appendChild(burst);
     }
-    room.appendChild(floor);
+  }
 
-    // 승인을 기다리는 방: 일반 명령·폴더 밖 쓰기는 그 자리에서 승인·반려(명령 한 줄을 보임), 그 밖은 빨간 표 + [열어서 정하기]
+  private spotButton(text: string, title: string, at: Point, cls: string, onClick: () => void) {
+    const b = el('button', cls, text);
+    b.type = 'button';
+    b.title = title;
+    b.dataset.key = title;
+    b.addEventListener('click', onClick);
+    this.put(b, at);
+    this.fixedEl.appendChild(b);
+  }
+
+  /** 승인을 기다리는 미션마다 한 줄: 일반 명령·폴더 밖 쓰기는 그 자리에서 승인·반려(명령 한 줄을 보임), 그 밖은 빨간 표 + [열어서 정하기] */
+  private approvalBar(s: MissionStatus, mine: ApprovalRequest[]): HTMLElement {
     const a = mine[0];
-    if (a) {
-      const bar = el('div', 'fl-actbar');
-      bar.addEventListener('click', (e) => e.stopPropagation());
-      const simple = canQuickApprove(a);
-      const say = el('span', 'fl-act-text');
-      say.appendChild(document.createTextNode(`${a.who}가 손을 들고 있어요: `));
-      const risk = carefulTag(a.kind, a);
-      if (risk) say.appendChild(el('span', 'now-tag now-tag-risk', risk));
-      say.appendChild(document.createTextNode(`${a.title}${mine.length > 1 ? ` (외 ${mine.length - 1}건)` : ''}`));
-      const cmd = simple ? commandOf(a.detail, 140) : '';
-      const file = simple && !cmd ? filesOf(a, 140) : '';
-      if (cmd || file) {
-        const line = el('span', 'now-cmd', cmd ? `명령: ${cmd}` : `파일: ${file}`);
-        line.title = cmd ? commandOf(a.detail, 2000) : filesOf(a, 2000);
-        say.appendChild(line);
-      }
-      bar.appendChild(say);
-      if (simple) {
-        const ok = el('button', 'now-btn now-btn-main', '승인');
-        ok.type = 'button';
-        ok.disabled = this.busy.has(a.id);
-        ok.addEventListener('click', () => void this.decide(a, 'approve'));
-        const no = el('button', 'now-btn', '반려');
-        no.type = 'button';
-        no.disabled = this.busy.has(a.id);
-        no.addEventListener('click', () => void this.decide(a, 'reject'));
-        bar.append(ok, no);
-      }
-      const more = el('button', `now-btn${simple ? '' : ' now-btn-main'}`, simple ? '자세히' : '열어서 정하기');
-      more.type = 'button';
-      more.addEventListener('click', () => this.onApprovalsClick(a.id));
-      bar.appendChild(more);
-      room.appendChild(bar);
+    const bar = el('div', 'fl-actbar');
+    const simple = canQuickApprove(a);
+    const say = el('span', 'fl-act-text');
+    say.appendChild(el('b', undefined, s.name));
+    say.appendChild(document.createTextNode(` · ${a.who}가 승인을 기다려요: `));
+    const risk = carefulTag(a.kind, a);
+    if (risk) say.appendChild(el('span', 'now-tag now-tag-risk', risk));
+    say.appendChild(document.createTextNode(`${a.title}${mine.length > 1 ? ` (외 ${mine.length - 1}건)` : ''}`));
+    const cmd = simple ? commandOf(a.detail, 140) : '';
+    const file = simple && !cmd ? filesOf(a, 140) : '';
+    if (cmd || file) {
+      const line = el('span', 'now-cmd', cmd ? `명령: ${cmd}` : `파일: ${file}`);
+      line.title = cmd ? commandOf(a.detail, 2000) : filesOf(a, 2000);
+      say.appendChild(line);
     }
-    return room;
+    bar.appendChild(say);
+    if (simple) {
+      const ok = el('button', 'now-btn now-btn-main', '승인');
+      ok.type = 'button';
+      ok.disabled = this.busy.has(a.id);
+      ok.addEventListener('click', () => void this.decide(a, 'approve'));
+      const no = el('button', 'now-btn', '반려');
+      no.type = 'button';
+      no.disabled = this.busy.has(a.id);
+      no.addEventListener('click', () => void this.decide(a, 'reject'));
+      bar.append(ok, no);
+    }
+    const more = el('button', `now-btn${simple ? '' : ' now-btn-main'}`, simple ? '자세히' : '열어서 정하기');
+    more.type = 'button';
+    more.addEventListener('click', () => this.onApprovalsClick(a.id));
+    bar.appendChild(more);
+    return bar;
   }
 
   private chip(text: string, n: number | null, cls: string, onClick?: () => void): HTMLElement {
     const c = el(onClick ? 'button' : 'span', `fl-chip ${cls}`);
     if (onClick) {
       (c as HTMLButtonElement).type = 'button';
+      c.dataset.key = `chip:${text}`;
       c.addEventListener('click', onClick);
     }
     c.appendChild(document.createTextNode(text));
@@ -421,56 +523,72 @@ export class FloorView {
 
   private render() {
     if (!this.visible) return;
-    const root = this.root;
-    root.style.setProperty('--sky', this.sky());
+    const active = document.activeElement;
+    const focusKey = active instanceof HTMLElement && this.root.contains(active) ? active.dataset.key : undefined;
+
+    const pages = Math.max(1, Math.ceil(this.statuses.length / PER_FLOOR));
+    this.page = Math.min(this.page, pages - 1);
+    const first = this.page * PER_FLOOR;
+    const here = this.statuses.slice(first, first + PER_FLOOR);
+    this.stageEl.dataset.sky = this.sky();
+
+    // 맨 위 숫자와 층 단추
     const runningAll = this.statuses.reduce((n, s) => n + this.runningOf(s).length, 0);
-
-    const sum = el('div', 'fl-sum');
-    sum.appendChild(this.chip('진행 중 ', runningAll, runningAll ? 'run' : ''));
-    sum.appendChild(this.chip('승인 대기 ', this.pending.length, this.pending.length ? 'wait' : '', () => this.onApprovalsClick()));
-    sum.appendChild(this.chip('오늘 끝난 과제 ', this.doneToday, '', () => this.onOutputsClick()));
-
-    const building = el('div', 'fl-building');
-    // 일하는 방이 먼저(시작이 이른 순), 그다음 쉬는 방(등록 순)
-    const indexed = this.statuses.map((s, i) => ({ s, i }));
-    const workingRooms = indexed.filter((x) => this.runningOf(x.s).length > 0);
-    const idleRooms = indexed.filter((x) => this.runningOf(x.s).length === 0);
-    for (const x of [...workingRooms, ...idleRooms]) building.appendChild(this.room(x.s, x.i));
-    if (idleRooms.length % 2 === 1) building.lastElementChild?.classList.add('fl-wide'); // 홀수면 마지막 쉬는 방이 줄을 채운다
-
-    // 로비: 승인 창구, 라노, 소파와 고양이, 새 미션, 결과물 진열장
-    const lobby = el('div', 'fl-lobby');
-    const counter = el('button', 'fl-counter');
-    counter.type = 'button';
-    counter.title = '승인함으로 가기';
-    counter.addEventListener('click', () => this.onApprovalsClick());
-    counter.appendChild(el('span', `fl-bell${this.pending.length ? ' ringing' : ''}`));
-    counter.appendChild(el('span', 'fl-deskbar'));
-    counter.appendChild(el('span', 'fl-who', `승인 창구${this.pending.length ? ` ${this.pending.length}` : ''}`));
-    lobby.appendChild(counter);
-    lobby.appendChild(this.seat(actorCanvas('rano', this.ranoBusy ? 'type' : 'idle', '#3f6b5c'), '라노', this.ranoBusy ? { title: '생각하는 중', sub: '곧 답해요' } : undefined));
-    const lounge = el('div', 'fl-counter');
-    const catHere = !this.statuses.some((s) => Date.now() - (this.lastDone.get(s.missionId) ?? 0) < DONE_GLOW_MS);
-    if (catHere) lounge.appendChild(actorCanvas('cat', 'idle', '#e39a4a'));
-    lounge.appendChild(el('span', 'fl-sofa'));
-    lobby.appendChild(lounge);
-    lobby.appendChild(el('span', 'fl-sp'));
-    if (this.showVacant) {
-      const add = el('button', 'fl-chip', '+ 새 미션');
-      (add as HTMLButtonElement).type = 'button';
-      add.addEventListener('click', () => this.onNewMission());
-      lobby.appendChild(add);
+    const sum: HTMLElement[] = [
+      this.chip('진행 중 ', runningAll, runningAll ? 'run' : ''),
+      this.chip('승인 대기 ', this.pending.length, this.pending.length ? 'wait' : '', () => this.onApprovalsClick()),
+      this.chip('오늘 끝난 과제 ', this.doneToday, '', () => this.onOutputsClick()),
+    ];
+    if (pages > 1) {
+      const floors = el('span', 'fl-floors');
+      for (let p = 0; p < pages; p++) {
+        const group = this.statuses.slice(p * PER_FLOOR, (p + 1) * PER_FLOOR);
+        const run = group.reduce((n, s) => n + this.runningOf(s).length, 0);
+        const wait = group.reduce((n, s) => n + this.pendingOf(s.missionId).length, 0);
+        const b = this.chip(`${p + 1}층${run ? ` · 진행 ${run}` : ''}${wait ? ` · 승인 ${wait}` : ''}`, null, `${p === this.page ? 'on' : ''}${wait ? ' wait' : ''}`, () => {
+          this.page = p;
+          this.render();
+        });
+        b.dataset.key = `floor:${p}`;
+        b.setAttribute('aria-pressed', String(p === this.page));
+        floors.appendChild(b);
+      }
+      sum.push(floors);
     }
-    const shelf = el('button', 'fl-counter');
-    shelf.type = 'button';
-    shelf.title = '결과물함으로 가기';
-    shelf.addEventListener('click', () => this.onOutputsClick());
-    shelf.appendChild(el('span', 'fl-shelf'));
-    shelf.appendChild(el('span', 'fl-who', `결과물 진열장 ${this.outputsCount}`));
-    lobby.appendChild(shelf);
-    building.appendChild(lobby);
+    // 빈 칸이 있으면 그 칸에서, 없으면 여기서 새 미션을 만든다
+    if (this.showVacant && here.length === PER_FLOOR) sum.push(this.chip('+ 새 미션', null, '', () => this.onNewMission()));
+    this.sumEl.replaceChildren(...sum);
 
-    root.replaceChildren(sum, building);
-    this.paint();
+    // 칸(이름판·불빛)과 사람
+    this.fixedEl.replaceChildren();
+    const specs: ActorSpec[] = [];
+    here.forEach((s, i) => {
+      const got = this.missionActors(s, first + i);
+      specs.push(...got.specs);
+      this.drawBooth(s, first + i, got.hidden);
+    });
+    if (this.showVacant && here.length < PER_FLOOR) this.spotButton('+ 새 미션', '새 미션 만들기', BOOTHS[here.length].plate, 'fl-plate fl-vacant', () => this.onNewMission());
+    specs.push({
+      key: 'rano',
+      sprite: RANO,
+      name: '🎧 라노',
+      state: this.ranoBusy ? 'type' : 'rest',
+      say: this.ranoBusy ? { kind: 'work', title: '생각하는 중' } : { kind: 'ok', title: '▶ 준비 완료' },
+      spot: RANO_SPOT,
+      hint: this.ranoBusy ? '곧 답해요' : '대화 탭에서 말을 걸어 주세요',
+    });
+    this.spotButton(`🔔 승인 창구${this.pending.length ? ` ${this.pending.length}` : ''}`, '승인함으로 가기', BELL_SPOT, `fl-spot${this.pending.length ? ' ringing' : ''}`, () => this.onApprovalsClick());
+    this.spotButton(`📚 결과물 ${this.outputsCount}`, '결과물함으로 가기', SHELF_SPOT, 'fl-spot', () => this.onOutputsClick());
+    this.syncActors(specs);
+
+    // 승인 띠: 다른 층의 것도 모두 보인다
+    this.barsEl.replaceChildren(
+      ...this.statuses.flatMap((s) => {
+        const mine = this.pendingOf(s.missionId);
+        return mine.length ? [this.approvalBar(s, mine)] : [];
+      }),
+    );
+
+    if (focusKey) for (const n of Array.from(this.root.querySelectorAll<HTMLElement>('[data-key]'))) if (n.dataset.key === focusKey) n.focus({ preventScroll: true });
   }
 }

@@ -770,7 +770,7 @@ async function confirmRestart(): Promise<boolean> {
 /** [앱 다시 시작] 버튼과 안내 */
 export function restartBox(notice: Notice): HTMLElement {
   const box = el('div', 'org-restart');
-  box.appendChild(el('p', undefined, '다시 시작하면 현황판 사무실에 새 방이 생겨요. 진행 중인 과제는 멈추고, 기다리던 승인 카드는 사라져요. 일이 없을 때 눌러 주세요.'));
+  box.appendChild(el('p', undefined, '다시 시작하면 현황판 사무실에 새 칸이 생겨요. 진행 중인 과제는 멈추고, 기다리던 승인 카드는 사라져요. 일이 없을 때 눌러 주세요.'));
   const b = button('앱 다시 시작', 'btn btn-confirm');
   b.addEventListener('click', async () => {
     if (b.disabled) return;
