@@ -85,7 +85,8 @@ export class FloorView {
   private readonly still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
   private readonly sumEl = el('div', 'fl-sum');
-  private readonly stageEl = el('div', 'fl-stage');
+  private readonly stageEl = el('div', 'fl-stage'); // 화면을 꽉 채우는 틀
+  private readonly roomEl = el('div', 'fl-room'); // 틀보다 크게 그려 가장자리가 잘리는 방. 좌표는 이 안에서 잰다
   private readonly fixedEl = el('div', 'fl-fixed'); // 이름판·불빛·창구: 그릴 때마다 새로
   private readonly barsEl = el('div', 'fl-bars');
 
@@ -101,7 +102,8 @@ export class FloorView {
     root.classList.add('floor');
     const lamp = el('div', 'fl-lamp');
     this.put(lamp, LAMP_SPOT);
-    this.stageEl.append(el('div', 'fl-sky'), lamp, this.fixedEl);
+    this.roomEl.append(el('div', 'fl-sky'), lamp, this.fixedEl);
+    this.stageEl.appendChild(this.roomEl);
     root.replaceChildren(this.sumEl, this.stageEl, this.barsEl);
   }
 
@@ -219,8 +221,8 @@ export class FloorView {
     if (a.timer === null) return;
     window.clearTimeout(a.timer);
     a.timer = null;
-    const w = this.stageEl.clientWidth;
-    const h = this.stageEl.clientHeight;
+    const w = this.roomEl.clientWidth;
+    const h = this.roomEl.clientHeight;
     if (w && h) this.place(a, [(a.node.offsetLeft / w) * PLAN_W, (a.node.offsetTop / h) * PLAN_H], 0);
     a.node.classList.remove('fl-walk');
   }
@@ -331,7 +333,7 @@ export class FloorView {
       if (!a) {
         a = this.newActor(spec);
         this.actors.set(spec.key, a);
-        this.stageEl.appendChild(a.node);
+        this.roomEl.appendChild(a.node);
       }
       a.spec = spec;
       if (spec.spot) {
@@ -532,13 +534,14 @@ export class FloorView {
     const here = this.statuses.slice(first, first + PER_FLOOR);
     this.stageEl.dataset.sky = this.sky();
 
-    // 맨 위 숫자와 층 단추
+    // 맨 위 숫자(왼쪽 구석)와 오늘 끝난 과제·층 단추(오른쪽 구석). 가운데 이름판을 가리지 않게 나눠 둔다
     const runningAll = this.statuses.reduce((n, s) => n + this.runningOf(s).length, 0);
     const sum: HTMLElement[] = [
       this.chip('진행 중 ', runningAll, runningAll ? 'run' : ''),
       this.chip('승인 대기 ', this.pending.length, this.pending.length ? 'wait' : '', () => this.onApprovalsClick()),
-      this.chip('오늘 끝난 과제 ', this.doneToday, '', () => this.onOutputsClick()),
     ];
+    const side = el('span', 'fl-side');
+    side.appendChild(this.chip('오늘 끝난 과제 ', this.doneToday, '', () => this.onOutputsClick()));
     if (pages > 1) {
       const floors = el('span', 'fl-floors');
       for (let p = 0; p < pages; p++) {
@@ -553,10 +556,11 @@ export class FloorView {
         b.setAttribute('aria-pressed', String(p === this.page));
         floors.appendChild(b);
       }
-      sum.push(floors);
+      side.appendChild(floors);
     }
     // 빈 칸이 있으면 그 칸에서, 없으면 여기서 새 미션을 만든다
-    if (this.showVacant && here.length === PER_FLOOR) sum.push(this.chip('+ 새 미션', null, '', () => this.onNewMission()));
+    if (this.showVacant && here.length === PER_FLOOR) side.appendChild(this.chip('+ 새 미션', null, '', () => this.onNewMission()));
+    sum.push(side);
     this.sumEl.replaceChildren(...sum);
 
     // 칸(이름판·불빛)과 사람

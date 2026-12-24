@@ -162,6 +162,7 @@ export class Board {
     const office = this.mode === 'office';
     const usage = this.mode === 'usage';
     this.boardEl.classList.add('office-mode');
+    this.boardEl.classList.toggle('room-mode', office); // 사무실은 여백 없이 꽉 채운다
     this.officeEl.hidden = !office;
     this.cardsEl.hidden = true;
     this.listBtn.hidden = true;
