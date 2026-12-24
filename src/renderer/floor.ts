@@ -4,6 +4,7 @@
 import { canQuickApprove, carefulTag, commandOf, filesOf } from './approvalSafety.js';
 import { el, formatTime, roleLabel } from './dom.js';
 import { BELL_SPOT, BOOTHS, LAMP_SPOT, NODES, PLAN_H, PLAN_W, RANO_SPOT, REST_NODES, SHELF_SPOT, distance, route, type Point } from './floorPlan.js';
+import { layoutTags, type Box } from './tagLayout.js';
 
 type ActorState = 'type' | 'review' | 'wait' | 'rest';
 type SayKind = 'ok' | 'warn' | 'work' | 'think';
@@ -16,6 +17,7 @@ interface ActorSpec {
   key: string;
   sprite: number;
   name: string;
+  icon?: string; // 팀원: 이름 앞 표시. 방이 좁으면 이름표에 이것만 남는다
   state: ActorState;
   say?: Say;
   spot?: Point; // 정해진 자리. 없으면 광장을 돌아다닌다
@@ -88,7 +90,9 @@ export class FloorView {
   private readonly stageEl = el('div', 'fl-stage'); // 화면을 꽉 채우는 틀
   private readonly roomEl = el('div', 'fl-room'); // 틀보다 크게 그려 가장자리가 잘리는 방. 좌표는 이 안에서 잰다
   private readonly fixedEl = el('div', 'fl-fixed'); // 이름판·불빛·창구: 그릴 때마다 새로
+  private readonly tagsEl = el('div', 'fl-tags'); // 이름표는 사람들보다 앞에 모아 그린다(다른 사람 몸에 안 가리게)
   private readonly barsEl = el('div', 'fl-bars');
+  private tagFrame: number | null = null;
 
   /** 미션이 없을 때 "+ 새 미션"을 보일지 */
   showVacant = true;
@@ -102,8 +106,11 @@ export class FloorView {
     root.classList.add('floor');
     const lamp = el('div', 'fl-lamp');
     this.put(lamp, LAMP_SPOT);
-    this.roomEl.append(el('div', 'fl-sky'), lamp, this.fixedEl);
+    this.roomEl.append(el('div', 'fl-sky'), lamp, this.fixedEl, this.tagsEl);
+    // Gemini 별 표시: 방 그림의 것은 가장자리에서 잘리므로 덮고, 같은 별을 화면 안쪽 구석에 온전히 보인다
+    this.roomEl.prepend(el('div', 'fl-star-cover'), el('div', 'fl-star'));
     this.stageEl.appendChild(this.roomEl);
+    new ResizeObserver(() => this.tidyTags()).observe(this.stageEl);
     root.replaceChildren(this.sumEl, this.stageEl, this.barsEl);
   }
 
@@ -214,6 +221,41 @@ export class FloorView {
     a.node.style.zIndex = String(Math.round(Math.max(p[1], ms ? a.at[1] : 0)));
     this.put(a.node, p);
     a.at = p;
+    this.tidyTags();
+  }
+
+  /** 다음 화면 그리기 때 이름표 자리를 맞춘다. 걷는 사람이 있으면 멈출 때까지 따라간다 */
+  private tidyTags() {
+    if (this.tagFrame !== null || !this.visible) return;
+    this.tagFrame = window.requestAnimationFrame(() => {
+      this.tagFrame = null;
+      this.placeTags();
+      if ([...this.actors.values()].some((a) => a.timer !== null)) this.tidyTags();
+    });
+  }
+
+  private placeTags() {
+    const room = this.roomEl.getBoundingClientRect();
+    if (!this.visible || !room.width) return;
+    const boxOf = (n: Element): Box => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - room.left, y: r.top - room.top, w: r.width, h: r.height };
+    };
+    const list = [...this.actors.values()].map((a) => ({ a, foot: boxOf(a.node) })).sort((p, q) => p.foot.y - q.foot.y || p.foot.x - q.foot.x);
+    const drop = room.width * 0.0055; // 발끝과 이름표 사이
+    const tall = room.width * 0.0615; // 캐릭터 키(styles.css --w 4.7cqw 의 314/240)
+    const tags = list.map(({ a, foot }) => {
+      const w = a.tag.offsetWidth;
+      return { x: foot.x - w / 2, y: foot.y + drop, w, h: a.tag.offsetHeight };
+    });
+    const faces = list.map(({ foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - tall, w: tall * 0.66, h: tall * 0.6 }));
+    const blocks = [...this.roomEl.querySelectorAll('.fl-say, .fl-plate, .fl-spot')].map(boxOf);
+    layoutTags(tags, blocks, faces, boxOf(this.stageEl)).forEach(([dx, dy], i) => {
+      const { a, foot } = list[i];
+      a.tag.style.left = `${(foot.x / room.width) * 100}%`;
+      a.tag.style.top = `${((foot.y + drop) / room.height) * 100}%`;
+      a.tag.style.translate = `${dx}px ${dy}px`;
+    });
   }
 
   /** 걷는 도중이면 지금 보이는 자리에서 멈춘다 */
@@ -232,6 +274,7 @@ export class FloorView {
     if (!next) {
       a.timer = null;
       a.node.classList.remove('fl-walk', 'fl-flip');
+      window.setTimeout(() => this.tidyTags(), 80); // 마지막 걸음이 다 그려진 자리로
       return;
     }
     const ms = Math.max(120, distance(a.at, next) * WALK_MS_PER_PX);
@@ -287,6 +330,7 @@ export class FloorView {
     const text = say ? `${say.kind}|${say.title}|${say.sub ?? ''}` : '';
     if (a.node.dataset.say === text) return;
     a.node.dataset.say = text;
+    this.tidyTags();
     a.node.querySelector('.fl-say')?.remove();
     if (!say) return;
     const b = el('div', `fl-say fl-say-${say.kind}`);
@@ -301,12 +345,14 @@ export class FloorView {
     const body = el('span', 'fl-person');
     body.style.setProperty('--col', String(spec.sprite % 5));
     body.style.setProperty('--row', String(Math.floor(spec.sprite / 5)));
-    node.append(el('span', 'fl-shade'), el('span', 'fl-ring'), body, tag);
+    node.append(el('span', 'fl-shade'), el('span', 'fl-ring'), body);
     const id = spec.missionId;
     if (id) {
       node.tabIndex = 0;
       node.setAttribute('role', 'button');
       node.addEventListener('click', () => this.onLeaderClick(id));
+      tag.addEventListener('click', () => this.onLeaderClick(id));
+      tag.classList.add('fl-tag-link');
       node.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
@@ -320,6 +366,7 @@ export class FloorView {
     if (a.timer !== null) window.clearTimeout(a.timer);
     if (a.thinkTimer !== null) window.clearTimeout(a.thinkTimer);
     a.node.remove();
+    a.tag.remove();
     this.actors.delete(key);
   }
 
@@ -334,6 +381,7 @@ export class FloorView {
         a = this.newActor(spec);
         this.actors.set(spec.key, a);
         this.roomEl.appendChild(a.node);
+        this.tagsEl.appendChild(a.tag);
       }
       a.spec = spec;
       if (spec.spot) {
@@ -349,11 +397,18 @@ export class FloorView {
       }
       a.node.dataset.state = spec.state;
       a.node.classList.toggle('fl-sel', !!spec.selected);
+      a.tag.classList.toggle('fl-sel', !!spec.selected);
       a.node.title = spec.hint;
+      a.tag.title = spec.hint;
       if (spec.missionId) a.node.setAttribute('aria-label', `${spec.name}. ${spec.hint}. 누르면 자세한 내용과 리더 대화가 열려요`);
-      if (a.tag.textContent !== spec.name) a.tag.textContent = spec.name;
+      const text = `${spec.icon ?? ''}|${spec.name}`;
+      if (a.tag.dataset.text !== text) {
+        a.tag.dataset.text = text;
+        a.tag.replaceChildren(...(spec.icon ? [spec.icon, el('span', 'fl-tag-name', ` ${spec.name}`)] : [spec.name]));
+      }
       this.drawSay(a);
     }
+    this.tidyTags();
   }
 
   // ---------- 미션 한 칸 ----------
@@ -398,13 +453,14 @@ export class FloorView {
       });
       team.forEach((m, k) => {
         const reviewing = m.state === 'reviewing';
-        const label = roleLabel(m.role) || m.role;
+        const label = roleLabel(m.role) || m.role.replace(/^(personal|work)-/, ''); // 구역 이름은 빼야 서로 구분된다
         const icon = m.state === 'working' ? '🔧' : reviewing ? '🔍' : m.state === 'done' ? '✔' : '⏸';
         const stateText = m.state === 'working' ? '작업 중' : reviewing ? '검수 중' : m.state === 'done' ? '끝남' : '대기';
         members.push({
           key: `member:${s.missionId}:${t.id}:${k}:${m.role}`,
           sprite: reviewing || /review/i.test(m.role) ? REVIEWER : MEMBERS[k % MEMBERS.length],
-          name: `${icon} ${short(label, 8)}`,
+          name: short(label, 12),
+          icon,
           state: m.state === 'working' ? 'type' : reviewing ? 'review' : 'rest',
           missionId: s.missionId,
           hint: `${label} · ${stateText}${m.task ? `: ${m.task}` : ''}`,

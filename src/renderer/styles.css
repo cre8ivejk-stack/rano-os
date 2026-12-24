@@ -1225,20 +1225,29 @@ button.fl-chip:hover { border-color: var(--accent); }
 /* 사무실 화면은 탭 아래를 빈틈없이 채운다. 보기 단추와 숫자는 방 모서리의 어두운 곳에 얹는다 */
 .board.room-mode { padding: 0; gap: 0; }
 .room-mode .board-left { position: relative; gap: 0; }
-.room-mode .board-toggle { position: absolute; left: 16px; top: 14px; z-index: 3; }
-.room-mode .board-empty { position: absolute; left: 16px; bottom: 16px; z-index: 3; width: min(340px, calc(100% - 32px)); margin: 0; }
+/* 자리는 .board 의 안쪽 여백(위 20, 옆 24)과 같게: 사용량 화면과 오갈 때 단추가 움직이지 않는다 */
+.room-mode .board-toggle { position: absolute; left: 24px; top: 20px; z-index: 3; }
+.room-mode .board-empty { position: absolute; left: 24px; bottom: 16px; z-index: 3; width: min(340px, calc(100% - 48px)); margin: 0; }
 .room-mode .leader-side { padding: 16px 20px 14px; border-left: 1px solid var(--line); }
 .room-mode .floor { gap: 0; padding: 0; }
-.room-mode .fl-sum { position: absolute; left: 16px; right: 16px; top: 56px; z-index: 2; pointer-events: none; }
+.room-mode .fl-sum { position: absolute; left: 24px; right: 24px; top: 62px; z-index: 2; pointer-events: none; }
 .fl-side { position: absolute; right: 0; top: -40px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .room-mode .fl-sum button, .room-mode .fl-sum .fl-chip { pointer-events: auto; }
 .room-mode .fl-bars { flex: none; max-height: 40%; overflow-y: auto; padding: 8px 12px; }
 .fl-stage { position: relative; flex: 1 0 320px; overflow: hidden; background: #2a1f1a; container-type: size; }
+/* 방 크기를 길이로 정해 두어야 안쪽 별이 같은 값을 물려받는다 */
+@property --rw { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --star-x { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --star-y { syntax: "<length>"; inherits: true; initial-value: 0px; }
 /* 방 그림: 이름판·사람이 있는 가운데(1020×560)가 다 보이는 가장 큰 크기로 키우고, 방 끝과 그림의 빈 둘레는 화면 밖으로 넘긴다.
    가운데는 그림의 (672, 405). 안의 크기는 그림 너비(cqw)를 따라간다 */
-.fl-room { --rw: min(calc(100cqw * 1344 / 1020), calc(100cqh * 1344 / 560)); position: absolute; width: var(--rw); aspect-ratio: 16 / 9; left: calc(50% - var(--rw) / 2); top: calc(50% - var(--rw) * 405 / 1344); background: url("../../assets/office/office.webp") 0 0 / 100% 100%; box-shadow: 0 0 0 100vmax #2a1f1a; container-type: inline-size; }
+.fl-room { --rw: min(calc(100cqw * 1344 / 1020), calc(100cqh * 1344 / 560)); --star-x: calc(50cqw + var(--rw) / 2 - 16px); --star-y: calc(50cqh + var(--rw) * 405 / 1344 - 16px); position: absolute; width: var(--rw); aspect-ratio: 16 / 9; left: calc(50% - var(--rw) / 2); top: calc(50% - var(--rw) * 405 / 1344); background: url("../../assets/office/office.webp") 0 0 / 100% 100%; box-shadow: 0 0 0 100vmax #2a1f1a; container-type: inline-size; }
 .fl-room > *, .fl-fixed > * { position: absolute; }
 .fl-fixed { inset: 0; }
+/* Gemini 별 표시: 그림 속 별 자리(1224, 636)는 바로 아래 빈 바탕으로 덮고, 같은 별(1196~1252, 608~664)을 화면 오른쪽 아래 구석에 온전히 보인다 */
+.fl-star-cover, .fl-star { --u: calc(var(--rw) / 1344); width: calc(var(--u) * 56); height: calc(var(--u) * 56); background: url("../../assets/office/office.webp") calc(var(--u) * -1196) calc(var(--u) * -608) / var(--rw) auto; pointer-events: none; -webkit-mask: radial-gradient(closest-side, #000 92%, transparent); mask: radial-gradient(closest-side, #000 92%, transparent); }
+.fl-star-cover { left: calc(var(--u) * 1196); top: calc(var(--u) * 608); background-position: calc(var(--u) * -1196) calc(var(--u) * -680); }
+.fl-star { left: calc(var(--star-x) - var(--u) * 56); top: calc(var(--star-y) - var(--u) * 56); }
 .fl-sky { inset: -100vmax; pointer-events: none; mix-blend-mode: multiply; opacity: 0; transition: opacity 1.5s; }
 .fl-stage[data-sky="dusk"] .fl-sky { background: #ffb27a; opacity: 0.45; }
 .fl-stage[data-sky="night"] .fl-sky { background: #3a4180; opacity: 0.62; }
@@ -1270,8 +1279,12 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-actor[data-state="rest"] .fl-person { animation: fl-breath 3.4s ease-in-out infinite; }
 .fl-actor[data-state="wait"] .fl-person { animation: fl-hop 0.9s ease-in-out infinite; }
 .fl-actor.fl-walk .fl-person { animation: fl-walk 0.44s ease-in-out infinite; }
-.fl-tag { top: 0.55cqw; transform: translateX(-50%); padding: 1px 7px; border-radius: 6px; background: rgba(34, 24, 20, 0.92); color: #fff; font-size: clamp(9.5px, 0.95cqw, 13px); font-weight: 600; white-space: nowrap; }
-.fl-actor.fl-sel .fl-tag { background: #3f78d0; }
+/* 이름표: 자리는 floor.ts placeTags 가 겹치지 않게 정한다. 누르는 것은 이름표만 받는다 */
+.fl-tags { inset: 0; z-index: 800; pointer-events: none; }
+.fl-tags > * { position: absolute; }
+.fl-tag { transform: translateX(-50%); transition: translate 0.08s; pointer-events: auto; padding: 1px 7px; border-radius: 6px; background: rgba(34, 24, 20, 0.92); color: #fff; font-size: clamp(9.5px, 0.95cqw, 13px); font-weight: 600; white-space: nowrap; }
+.fl-tag-link { cursor: pointer; }
+.fl-tag.fl-sel { background: #3f78d0; }
 .fl-say { bottom: calc(var(--w) * 1.33); transform: translateX(-50%); width: max-content; max-width: max(120px, 14cqw); padding: 2px 8px; border: 2px solid #3a2c26; border-radius: 8px; background: #fff; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25); font-size: clamp(10px, 1cqw, 13.5px); font-weight: 600; line-height: 1.35; text-align: center; }
 .fl-say-title, .fl-say small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-say small { font-size: 0.9em; font-weight: 500; opacity: 0.8; }
@@ -1279,8 +1292,8 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-say-warn { background: #ffeb99; border-color: #a8791a; color: #6b4a06; }
 .fl-say-work { background: #e4effd; border-color: #3f6ea8; color: #234a7c; }
 .fl-say-think { background: #ece6fb; border-color: #6f5ba8; color: #45357a; }
-/* 리더 대화를 열어 방이 좁아지면 말풍선은 한 줄만 */
-@container (max-width: 860px) { .fl-say small { display: none; } }
+/* 리더 대화를 열어 방이 좁아지면 말풍선은 한 줄만, 팀원 이름표는 표시만(올려 두면 이름이 보인다) */
+@container (max-width: 860px) { .fl-say small, .fl-tag-name { display: none; } }
 .fl-confetti { width: 12%; height: 26%; transform: translate(-50%, -85%); pointer-events: none; overflow: hidden; z-index: 900; }
 .fl-confetti i { position: absolute; top: -8px; left: var(--x); width: 6px; height: 6px; background: var(--c); animation: fl-fall 2.2s linear var(--d) both; }
 .fl-bars { display: flex; flex-direction: column; gap: 6px; }
