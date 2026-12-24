@@ -15,7 +15,7 @@ import { IPC, type ChatMessage, type NewAttachment, type MissionConfig, type Mis
 import { MemoryService } from './memory/memoryService.js';
 import { createMemoryMcpServer } from './memory/memoryTools.js';
 import { ConversationStore } from './engine/conversationStore.js';
-import { idleEngineSession, RanoSession } from './engine/ranoSession.js';
+import { idleEngineSession, minutesMaker, RanoSession } from './engine/ranoSession.js';
 import { MissionTracker } from './mission/tracker.js';
 import { MissionLeaderPool } from './mission/leaderPool.js';
 import { MissionLeader } from './mission/leaderSession.js';
@@ -62,6 +62,8 @@ import { buildStatusNote } from './engine/ranoStatus.js';
 import { describeTerminalSessions, listTerminalSessions, type TerminalSession } from './mission/terminalSessions.js';
 import { MeetingStore } from './meeting/meetingStore.js';
 import { MEETING_CH, registerMeetingIpc } from './meeting/meetingIpc.js';
+import { SpeakerTool } from './meeting/speakers.js';
+import { autoCommit } from './memory/autoCommit.js';
 import { helperPath, LiveTranscriber } from './meeting/transcriber.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -396,7 +398,7 @@ async function boot() {
 
   ipcMain.handle(IPC.loadHistory, async () => (await store.load()).messages);
 
-  // 회의 탭 (0.9.36): 마이크 소리를 맥 안에서 받아쓴다. 소리는 이 맥 밖으로 보내지 않는다
+  // 회의 탭 (0.9.36): 마이크 소리를 맥 안에서 받아쓴다. 소리는 이 맥 밖으로 보내지 않는다(회의록 초안을 만들 때만 글을 Claude 로 보낸다)
   const meetingStore = new MeetingStore(path.join(config.rootDir, 'meetings'));
   try {
     meetingStore.closeInterrupted();
@@ -414,7 +416,29 @@ async function boot() {
       if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return true;
       return systemPreferences.askForMediaAccess('microphone').catch(() => false);
     },
+    makeMinutes: minutesMaker(config),
     send: (e) => win?.webContents.send(MEETING_CH.event, e),
+    links: {
+      targets: () => ({
+        missions: config.missions.map((m) => ({ id: m.id, name: m.name })),
+        works: works.list().filter((w) => !w.archived).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((w) => ({ id: w.id, name: w.name, missionId: w.missionId })),
+        todos: todos.list().filter((t) => t.status !== 'done').map((t) => ({ id: t.id, title: t.title })),
+      }),
+      todos: () => todos.list(),
+      apply: {
+        todos,
+        mission: (id) => config.missions.find((m) => m.id === id),
+        work: (id) => {
+          const w = works.get(id);
+          return w && !w.archived ? w : undefined;
+        },
+        tell: async (text, workId) => void (await rano.send(text, [], undefined, workId)),
+        committed: (home, message) => {
+          if (config.autoCommit) void autoCommit(home, message);
+        },
+      },
+    },
+    speakers: { tool: new SpeakerTool(path.join(config.rootDir, 'tools', 'speakers')), audioDir: path.join(config.runsDir, 'meeting-audio') },
   });
 
   // 보내기: 내 말을 저장·화면에 띄우면 바로 돌아간다(라노 답은 이벤트로 온다). 라노가 바빠도 보낼 수 있다

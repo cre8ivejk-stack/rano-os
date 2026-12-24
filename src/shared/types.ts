@@ -735,10 +735,17 @@ export interface RanoApi {
   meetingsList(): Promise<MeetingSummary[]>;
   meetingGet(id: string): Promise<Meeting | null>;
   meetingCreate(input: { title?: string; attendees?: string }): Promise<Meeting>;
-  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string }): Promise<Meeting | null>;
+  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string; minutes?: string; marks?: number[]; split?: boolean; speakerCount?: number; speakerNames?: Record<string, string> }): Promise<Meeting | null>;
   meetingStart(id: string): Promise<{ ok: boolean; message?: string }>;
   meetingAudio(id: string, pcm: Uint8Array): void; // 16kHz·한 채널·16비트 소리 조각
   meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
+  meetingMakeMinutes(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>; // 받아쓴 글·메모를 Claude 로 보내 초안을 만든다
+  meetingsSearch(q: string): Promise<{ id: string; snippet: string }[]>;
+  meetingSetItem(id: string, itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }): Promise<Meeting | null>;
+  meetingApply(id: string, itemIds: string[]): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
+  meetingCarry(id: string): Promise<MeetingCarry[]>;
+  meetingSpeakerTool(): Promise<{ ready: boolean }>;
+  meetingSpeakerPrepare(): Promise<{ ok: boolean; message?: string }>;
   onMeetingEvent(cb: (e: MeetingEvent) => void): () => void;
 }
 
@@ -748,6 +755,38 @@ export interface MeetingSegment {
   start: number; // 녹음 시작부터 몇 초
   end: number;
   text: string;
+  speaker?: number; // 말한 사람 번호(1부터). 나누지 않았으면 없음
+}
+/** 회의에서 나온 일 하나가 갈 곳: 나중에 할 일 · 바로 맡기기 · 진행 중 업무 · 기다리는 일 · 미션 결정로그 · 옮기지 않음 */
+export type MeetingItemTo = 'later' | 'start' | 'work' | 'hold' | 'memory' | 'skip';
+export interface MeetingItem {
+  id: string;
+  kind: 'todo' | 'decision';
+  text: string; // 회의록에 적힌 글
+  title?: string; // 옮길 때 쓸 이름(사용자가 고쳤을 때)
+  at?: number; // 근거가 된 말의 시각(초)
+  owner?: string;
+  due?: string;
+  to: MeetingItemTo;
+  missionId: string | null;
+  workId?: string;
+  dup?: string; // 해야할 일에 이미 있는 비슷한 일의 제목
+  done?: { at: string; text: string; todoId?: string; workId?: string }; // 옮긴 뒤
+}
+/** 지난 회의에서 남은 일 */
+export interface MeetingCarry {
+  todoId: string;
+  title: string;
+  status: TodoStatus;
+  meetingId: string;
+  meetingTitle: string;
+  at: string;
+}
+export interface MeetingMinutes {
+  text: string; // 회의록 글(## 요약 · 결정 · 할 일 · 확인 필요)
+  createdAt: string;
+  editedAt?: string; // 사용자가 고친 때
+  lines: number; // 초안을 만들 때 있던 받아쓴 문장 수(뒤에 더 녹음했는지 알려 주는 데 쓴다)
 }
 export interface Meeting {
   id: string;
@@ -761,6 +800,12 @@ export interface Meeting {
   startedAt?: string;
   endedAt?: string;
   interrupted?: boolean; // 녹음 중에 앱이 꺼져 끝난 회의
+  minutes?: MeetingMinutes;
+  items?: MeetingItem[]; // 회의록의 할 일·결정과 갈 곳
+  marks?: number[]; // 중요 표시한 시각(초)
+  split?: boolean; // 말한 사람 나누기(녹음하는 동안만 소리를 임시로 두고 끝나면 지움)
+  speakerCount?: number; // 말한 사람 수(없으면 자동)
+  speakerNames?: Record<string, string>; // 사람 번호 → 이름
 }
 export interface MeetingSummary {
   id: string;
@@ -769,12 +814,15 @@ export interface MeetingSummary {
   createdAt: string;
   endedAt?: string;
   lines: number; // 받아쓴 문장 수
+  minutes: boolean; // 회의록이 있는지
 }
 export type MeetingEvent =
   | { meetingId: string; kind: 'status'; state: 'downloading' | 'ready' }
   | { meetingId: string; kind: 'partial'; text: string }
   | { meetingId: string; kind: 'final'; segment: MeetingSegment }
   | { meetingId: string; kind: 'error'; message: string }
+  | { meetingId: string; kind: 'speakers'; state: 'working' | 'done' | 'failed'; message?: string }
+  | { meetingId: ''; kind: 'speakerTool'; percent: number }
   | { meetingId: string; kind: 'ended' };
 
 // ---------- 할 일 목록 (사용자와 라노가 함께 보는 굵직한 일) ----------
@@ -790,6 +838,7 @@ export interface TodoItem {
   note?: string; // 짧은 메모 (예: "리더 보고 도착 11/04 23:10", "중단됨")
   taskId?: string; // 이 할 일로 돌린 마지막 과제(결과물함 카드와 잇는다)
   workId?: string; // 이 할 일이 진행되는 업무 방(왼쪽 업무 목록). 업무 하나가 곧 할 일 하나 (0.9.16)
+  meetingId?: string; // 이 할 일이 나온 회의(회의 탭)
   steps?: TodoStep[]; // 마일스톤(단계). 순서대로, 많아야 6개
   createdAt: string;
   updatedAt: string;
@@ -814,7 +863,7 @@ export interface TodoStoreApi {
   list(): TodoItem[];
   get(id: string): TodoItem | undefined;
   add(missionId: string | null, title: string, by: 'user' | 'rano'): TodoItem;
-  update(id: string, patch: { title?: string; status?: TodoStatus; queued?: boolean; note?: string; taskId?: string; workId?: string; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }, by: 'user' | 'rano' | 'app'): TodoItem;
+  update(id: string, patch: { title?: string; status?: TodoStatus; queued?: boolean; note?: string; taskId?: string; workId?: string; meetingId?: string; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }, by: 'user' | 'rano' | 'app'): TodoItem;
   move(id: string, dir: -1 | 1): void;
   remove(id: string, by: 'user' | 'rano'): void;
   describe(): string; // 라노 프롬프트용 글

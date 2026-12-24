@@ -88,7 +88,7 @@ export class TodoStore implements TodoStoreApi {
     return { ...item };
   }
 
-  update(id: string, patch: { title?: string; status?: TodoStatus; queued?: boolean; note?: string; taskId?: string; workId?: string; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }, by: 'user' | 'rano' | 'app'): TodoItem {
+  update(id: string, patch: { title?: string; status?: TodoStatus; queued?: boolean; note?: string; taskId?: string; workId?: string; meetingId?: string; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }, by: 'user' | 'rano' | 'app'): TodoItem {
     const item = this.items.find((i) => i.id === id);
     if (!item) throw new Error(`할 일 "${id}" 을(를) 찾지 못했어요`);
     const parts: string[] = [];
@@ -134,6 +134,7 @@ export class TodoStore implements TodoStoreApi {
     if (patch.note !== undefined) item.note = cleanTitle(patch.note) || undefined;
     if (patch.taskId !== undefined && by === 'app') item.taskId = patch.taskId || undefined; // 결과물 카드와 잇기(앱만)
     if (patch.workId !== undefined && by === 'app') item.workId = patch.workId || undefined; // 업무 방과 잇기(앱만)
+    if (patch.meetingId !== undefined && by === 'app') item.meetingId = patch.meetingId || undefined; // 나온 회의와 잇기(앱만)
     item.updatedAt = new Date().toISOString();
     const who = by === 'user' ? '사용자' : by === 'rano' ? '라노' : '앱';
     this.changed(parts.length ? `${who}: ${item.title} — ${parts.join(', ')}` : '', parts.length > 0);

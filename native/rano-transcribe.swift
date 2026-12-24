@@ -7,7 +7,7 @@
 //   rano-transcribe [--locale ko-KR]            표준 입력으로 16kHz·한 채널·16비트 소리를 받아 받아씀. 입력이 닫히면 마무리
 // 결과는 표준 출력에 한 줄에 하나씩 JSON 으로 낸다.
 //   {"type":"status","state":"downloading"|"ready"}
-//   {"type":"text","final":true|false,"start":초,"end":초,"text":"..."}
+//   {"type":"text","final":true|false,"start":초,"end":초,"text":"..."}  (확정 글에는 "words":[{"start","end","text"}] 도 붙음)
 //   {"type":"error","code":"...","message":"..."}
 //   {"type":"done"}
 import AVFoundation
@@ -24,6 +24,20 @@ func emit(_ obj: [String: Any]) {
 func fail(_ code: String, _ message: String, _ status: Int32) -> Never {
   emit(["type": "error", "code": code, "message": message])
   exit(status)
+}
+
+/// 낱말마다의 시각. 시각이 없는 조각(빈칸·문장 부호)은 앞 낱말에 붙인다
+func words(_ text: AttributedString) -> [[String: Any]] {
+  var out: [[String: Any]] = []
+  for run in text.runs {
+    let piece = String(text[run.range].characters)
+    if let t = run.audioTimeRange {
+      out.append(["start": t.start.seconds, "end": t.end.seconds, "text": piece])
+    } else if let last = out.last, let before = last["text"] as? String {
+      out[out.count - 1]["text"] = before + piece
+    }
+  }
+  return out
 }
 
 @main
@@ -72,10 +86,12 @@ struct RanoTranscribe {
       do {
         for try await r in transcriber.results {
           let text = String(r.text.characters)
-          emit([
+          var line: [String: Any] = [
             "type": "text", "final": r.isFinal, "start": r.range.start.seconds,
             "end": r.range.end.seconds, "text": text,
-          ])
+          ]
+          if r.isFinal { line["words"] = words(r.text) }
+          emit(line)
         }
       } catch {
         emit(["type": "error", "code": "results", "message": error.localizedDescription])

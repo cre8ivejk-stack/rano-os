@@ -5,6 +5,7 @@ import { claudeBinaryPath } from './claudeBinary.js';
 import type { RanoConfig } from '../../shared/types.js';
 import { storedApiKey } from './auth.js';
 import { browsersDir, ranoPython } from '../skills/skills.js';
+import { createMinutesMaker, type MinutesMaker } from '../meeting/minutes.js';
 import { fetchPlanLimits } from './usage.js';
 import { RanoCore, type QueryFn, type RanoSessionDeps } from './ranoCore.js';
 
@@ -63,6 +64,17 @@ export function idleEngineSession(config: RanoConfig): { q: unknown; close: () =
       q.close();
     },
   };
+}
+
+/** 회의록 초안 만들기: 실제 엔진과 로그인 환경을 붙인다. 모델은 설정의 라노 모델을 쓴다 */
+export function minutesMaker(config: RanoConfig): MinutesMaker {
+  return createMinutesMaker({
+    query: (args) => query(args),
+    model: () => config.models.rano,
+    cwd: config.rootDir,
+    env: () => buildSdkEnv(config),
+    claudePath: () => claudeBinaryPath(),
+  });
 }
 
 export class RanoSession extends RanoCore {

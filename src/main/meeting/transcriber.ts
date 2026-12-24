@@ -4,9 +4,16 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
+/** 낱말과 시각(말한 사람을 나눌 때 문장을 자르는 데 쓴다). text 는 앞뒤 빈칸까지 그대로 */
+export interface Word {
+  start: number;
+  end: number;
+  text: string;
+}
+
 export type TranscribeEvent =
   | { type: 'status'; state: 'downloading' | 'ready' }
-  | { type: 'text'; final: boolean; start: number; end: number; text: string }
+  | { type: 'text'; final: boolean; start: number; end: number; text: string; words?: Word[] }
   | { type: 'error'; code: string; message: string }
   | { type: 'done' };
 
@@ -23,7 +30,8 @@ export function parseLine(line: string): TranscribeEvent | null {
   if (o?.type === 'status' && (o.state === 'downloading' || o.state === 'ready')) return { type: 'status', state: o.state };
   if (o?.type === 'text' && typeof o.text === 'string') {
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-    return { type: 'text', final: o.final === true, start: num(o.start), end: num(o.end), text: o.text };
+    const words = Array.isArray(o.words) ? o.words.filter((w: any) => w && typeof w.text === 'string').map((w: any): Word => ({ start: num(w.start), end: num(w.end), text: w.text })) : [];
+    return { type: 'text', final: o.final === true, start: num(o.start), end: num(o.end), text: o.text, ...(words.length ? { words } : {}) };
   }
   if (o?.type === 'error') return { type: 'error', code: String(o.code ?? 'unknown'), message: String(o.message ?? '받아쓰기에 문제가 생겼어요.') };
   if (o?.type === 'done') return { type: 'done' };

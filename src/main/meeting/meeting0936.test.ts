@@ -98,7 +98,7 @@ test('녹음 통로: 녹음 알림 표시와 마이크 허락이 있어야 시�
   const f = fakeIpc();
   const events: MeetingEvent[] = [];
   let mic = false;
-  const h = registerMeetingIpc({ ipc: f.ipc, store, helper: { command: process.execPath, args: [FAKE] }, helperReady: () => true, askMic: async () => mic, send: (e) => events.push(e) });
+  const h = registerMeetingIpc({ ipc: f.ipc, store, helper: { command: process.execPath, args: [FAKE] }, helperReady: () => true, askMic: async () => mic, makeMinutes: async () => ({ ok: false, message: '' }), send: (e) => events.push(e) });
   const m = await f.invoke(MEETING_CH.create, { title: '시험 회의' });
 
   let r = await f.invoke(MEETING_CH.start, m.id);
@@ -136,7 +136,7 @@ test('녹음 통로: 녹음 알림 표시와 마이크 허락이 있어야 시�
 test('받아쓰기 프로그램이 없으면 시작하지 않고 쉬운 말로 알린다', async () => {
   const store = freshStore();
   const f = fakeIpc();
-  registerMeetingIpc({ ipc: f.ipc, store, helper: { command: '/없음', args: [] }, helperReady: () => false, askMic: async () => true, send: () => undefined });
+  registerMeetingIpc({ ipc: f.ipc, store, helper: { command: '/없음', args: [] }, helperReady: () => false, askMic: async () => true, makeMinutes: async () => ({ ok: false, message: '' }), send: () => undefined });
   const m = await f.invoke(MEETING_CH.create, {});
   await f.invoke(MEETING_CH.update, m.id, { consent: true });
   const r = await f.invoke(MEETING_CH.start, m.id);

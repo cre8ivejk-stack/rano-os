@@ -356,6 +356,15 @@ const rooms = new WorkRooms();
 const roomHead = mustGet<HTMLDivElement>('room-head');
 rooms.missionName = (id) => board.nameOf(id);
 todo.onOpenRoom = (id) => rooms.open(id);
+todo.onOpenMeeting = (id) => {
+  showTab('meetings');
+  void meetings.openMeeting(id);
+};
+meetings.onOpenRoom = (id) => {
+  showTab('chat');
+  rooms.open(id);
+};
+meetings.onOpenTodos = () => showTab('chat');
 chat.workOf = (msgId) => rooms.ofMsg(msgId);
 chat.onOpenRoom = chatNow.onOpenRoom = (id) => rooms.open(id);
 chatNow.workOf = (taskId) => rooms.ofTask(taskId);

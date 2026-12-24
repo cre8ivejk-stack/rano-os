@@ -7,7 +7,7 @@ import type { UsageSummary } from '../../shared/types.js';
 
 interface UsageRec {
   at: string;
-  who: string; // 'rano' 또는 미션 id
+  who: string; // 'rano' · 'meetings'(회의록 초안) 또는 미션 id
   session?: string;
   cost: number; // 이번 일 (API 기준 예상, 달러)
   tokens: number; // 이번 일 (입력+출력+캐시)
@@ -191,7 +191,7 @@ export function usageSummary(names: Record<string, string>): UsageSummary {
     if (days.has(key)) days.set(key, (days.get(key) ?? 0) + (r.tokens || 0));
     if (t < weekStart) continue;
     let row = rows.get(r.who);
-    if (!row) rows.set(r.who, (row = { who: r.who, name: names[r.who] ?? (r.who === 'rano' ? '라노' : r.who), weekRuns: 0, weekTokens: 0, weekCost: 0, todayRuns: 0, todayTokens: 0, todayCost: 0 }));
+    if (!row) rows.set(r.who, (row = { who: r.who, name: names[r.who] ?? (r.who === 'rano' ? '라노' : r.who === 'meetings' ? '회의록 초안' : r.who), weekRuns: 0, weekTokens: 0, weekCost: 0, todayRuns: 0, todayTokens: 0, todayCost: 0 }));
     row.weekRuns++;
     row.weekTokens += r.tokens || 0;
     row.weekCost += r.cost || 0;

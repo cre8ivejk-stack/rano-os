@@ -56,6 +56,8 @@ export class TodoView {
   onOpenCard: (id: string) => void = () => {};
   /** 업무 방 열기 */
   onOpenRoom: (workId: string) => void = () => {};
+  /** 이 할 일이 나온 회의 열기 */
+  onOpenMeeting: (meetingId: string) => void = () => {};
   /** 맞춤 칸의 버튼: 정해 둔 말을 라노에게 보낸다 */
   onWidgetPress: (id: string) => Promise<{ ok: boolean; message: string }> = async () => ({ ok: true, message: '' });
 
@@ -530,6 +532,13 @@ export class TodoView {
         room.title = `「${w.name}」 업무 방 열기`;
         room.addEventListener('click', () => this.onOpenRoom(w.id));
         sub.appendChild(room);
+      }
+      if (x.meetingId) {
+        const meet = el('button', 'todo-link', '회의 보기');
+        meet.type = 'button';
+        meet.title = '이 할 일이 나온 회의를 열어요';
+        meet.addEventListener('click', () => this.onOpenMeeting(x.meetingId!));
+        sub.appendChild(meet);
       }
       if (x.status === 'review' && x.missionId) {
         const look = el('button', 'todo-link', '결과물 보기');
