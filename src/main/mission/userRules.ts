@@ -48,6 +48,8 @@ export const TRUST_SHAPES: readonly { key: string; label: string; hint: string }
   { key: 'git-add', label: '파일 이름을 적은 git add', hint: '커밋에 넣을 파일을 이름으로 고를 때(커밋은 늘 물어요)' },
   { key: 'git-apply-cached', label: '일부만 커밋 대기에 담기(git apply --cached)', hint: '바뀐 곳 가운데 일부만 골라 담을 때' },
   { key: 'git-ls-remote', label: '원격 가지 이름 읽기(git ls-remote)', hint: '등록된 원격의 가지 이름을 읽을 때' },
+  { key: 'app-info', label: '앱 기록·설치된 앱 정보 읽기', hint: '정해 둔 라노 OS 기록 파일과, 설치된 라노 OS 의 판 번호·엔진 정보를 읽기만 할 때' },
+  { key: 'gh-view', label: 'GitHub 릴리즈·목록 보기', hint: '작업 폴더 저장소의 릴리즈·PR·이슈 목록을 보기만 할 때(gh release view·list 등)' },
   { key: 'dev-server-stop', label: '개발 서버 끄기', hint: '작업 폴더의 개발 서버(next dev·vite 등)를 끌 때' },
   { key: 'local-port-check', label: '이 맥 포트 확인', hint: '이 맥의 포트가 열려 있는지 볼 때(nc -z localhost)' },
   { key: 'local-curl', label: '이 맥 화면 받아 보기', hint: '이 맥 안 주소(localhost)를 curl 로 읽을 때' },

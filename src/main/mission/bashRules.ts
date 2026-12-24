@@ -833,6 +833,19 @@ function assignParts(w: string): { name: string; complex: boolean } {
 /** 설정값 낱말에서 값 부분 */
 const assignValue = (w: string): string => w.slice((ASSIGN_RE.exec(w)?.[0].length ?? w.indexOf('=') + 1));
 
+/** 태그 목록 보기에 쓰는 옵션(만들기·지우기·서명·덮어쓰기 옵션은 없음) */
+const TAG_LIST_OPT = /^(-l|--list|-n\d*|-i|--ignore-case|--sort=[\w:.-]+|--(contains|no-contains|merged|no-merged|points-at)(=[\w.\/-]+)?)$/;
+/** 뒤에 낱말이 와도 만들기가 아니라 목록 보기가 되는 옵션(git 문서: 이 옵션들은 --list 를 뜻함) */
+const TAG_LIST_MODE = /^(-l|--list|--(contains|no-contains|merged|no-merged|points-at)(=.*)?)$/;
+/**
+ * git tag 가 목록 보기인지: 보기 옵션만 있고, 이름 낱말이 아예 없거나(git tag --sort=-creatordate) 목록 보기 옵션이 함께 있을 때.
+ * git tag --sort=… v1 처럼 이름이 붙으면 만들기일 수 있어 아니다 (0.9.39)
+ */
+export function tagListing(rest: string[]): boolean {
+  if (!rest.every((a) => !a.startsWith('-') || TAG_LIST_OPT.test(a))) return false;
+  return rest.every((a) => a.startsWith('-')) || rest.some((a) => TAG_LIST_MODE.test(a));
+}
+
 /** Bash 명령 하나(여러 개 이어 쓴 것 포함)를 분류한다. */
 export function classifyBash(command: string, ctx: BashContext): BashDecision {
   const out: BashDecision = { decision: 'allow', reasons: [], blockedPaths: [], writePaths: [], linkSources: [], risks: [], programs: [], runs: [], gitWide: [], cwdOutside: [] };
@@ -1205,7 +1218,7 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
         const narrow = (sub === 'restore' && named(rest)) || (sub === 'checkout' && rest[0] === '--' && named(rest.slice(1)));
         if (GIT_WIDE.has(sub) && !narrow && !(sub === 'stash' && ['list', 'show'].includes(rest[0] ?? '')) && !out.gitWide!.includes(sub)) out.gitWide!.push(sub);
         // 태그 목록 보기(git tag · git tag -l 'v*')는 읽기 (S5-A). 만들기·지우기·옮기기는 아래 커밋 판단 그대로
-        const tagList = sub === 'tag' && (rest.length === 0 || (rest.some((a) => a === '-l' || a === '--list') && rest.every((a) => !a.startsWith('-') || /^(-l|--list|-n\d*|-i|--ignore-case|--sort=[\w:.-]+)$/.test(a))));
+        const tagList = sub === 'tag' && tagListing(rest);
         if (tagList) {
           // 읽기: 아무것도 더하지 않는다
         } else if (GIT_DELETE.has(sub)) {
@@ -1246,8 +1259,8 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
               if (ctx.isBlocked(abs) || /(^|\/)\.env(\.|$)/.test(m[1])) out.blockedPaths.push(abs);
             }
           }
-        } else if (sub === 'ls-remote' && rest.every((a) => /^(--heads|--tags|--refs|-h|-t|-q|--quiet)$/.test(a) || (!a.startsWith('-') && remotesAt(gitCwd).includes(a))) && nonOptions(rest).length === 1) {
-          // 등록된 원격의 가지·꼬리표 이름만 읽기: 작업 폴더는 안 바뀐다 (0.9.22)
+        } else if (sub === 'ls-remote' && rest.every((a) => !a.startsWith('-') || /^(--heads|--tags|--refs|-h|-t|-q|--quiet)$/.test(a)) && remotesAt(gitCwd).includes(nonOptions(rest)[0] ?? '') && nonOptions(rest).slice(1).every(refOk)) {
+          // 등록된 원격의 가지·꼬리표 이름만 읽기: 작업 폴더는 안 바뀐다 (0.9.22). 원격 뒤에 찾을 이름(main · v0.9.38)을 붙여도 같다 (0.9.39)
           bump('command', 'git ls-remote (원격 가지 이름 읽기)');
         } else if (sub === 'config' && ((rest.length === 1 && /^user\.(name|email)$/.test(rest[0])) || (rest.length === 2 && rest[0] === '--get' && /^user\.(name|email)$/.test(rest[1])))) {
           // 커밋 작성자 이름·메일 읽기만(git config user.name): 설정을 바꾸지 않고, 원격 주소(토큰이 있을 수 있음)는 읽지 않는다 (0.9.22)

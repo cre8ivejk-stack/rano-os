@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { ORG_MCP_NAME, type Emit, type MissionProposal, type RanoConfig, type RoleDraft, type Zone } from '../../shared/types.js';
 import type { OrgAdminApi } from './orgAdmin.js';
 import { shrinkHome, zonePath, zoneRoot, zoneText } from './paths.js';
+import { WRITE_LABEL } from './trustLog.js';
 import { listSkills, recommendSkills } from '../skills/skills.js';
 import { describeConnectors } from '../connectors/connectors.js';
 
@@ -37,7 +38,7 @@ export function createOrgMcpServer(org: OrgAdminApi, emit: Emit, config: RanoCon
       const missions = org.missions();
       const used = new Map(missions.filter((m) => !m.archived).map((m) => [m.target, m.name] as const));
       const out: string[] = ['## 미션'];
-      for (const m of missions) out.push(`- ${m.name} (id ${m.id}, ${ZONE_LABEL[m.zone]} 구역)${m.archived ? ' [보관]' : ''}: ${shrinkHome(m.target)} · ${m.writeMode === 'approval' ? '승인함 쓰기' : '읽기 전용'} · 역할 ${m.roles.join(', ')}`);
+      for (const m of missions) out.push(`- ${m.name} (id ${m.id}, ${ZONE_LABEL[m.zone]} 구역)${m.archived ? ' [보관]' : ''}: ${shrinkHome(m.target)} · ${WRITE_LABEL[m.writeMode]} · 역할 ${m.roles.join(', ')}`);
       const roles = org.roles();
       for (const z of ZONES) {
         out.push('', `## ${ZONE_LABEL[z]} 인재풀 역할 (${ZONE_LABEL[z]} 구역 미션만 쓸 수 있음)`);

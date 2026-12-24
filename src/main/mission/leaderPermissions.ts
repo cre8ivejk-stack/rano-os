@@ -521,6 +521,18 @@ export function appLogRoots(config: RanoConfig, mission: MissionConfig): string[
   return oneZone ? [...APP_LOG_FILES.map((f) => path.join(config.runsDir, f)), ...own] : own;
 }
 
+/**
+ * 설치된 라노 OS 에서 읽기만 묻지 않는 파일 (0.9.39, 2026-12-24 사용자 결정): 판 번호(Info.plist)·포장된 앱(app.asar)·엔진의 판과 프로그램 파일.
+ * 파일 하나하나만 넣는다(앱 폴더 통째 아님). 한글 이름은 맥에서 두 가지 글자 꼴(NFC·NFD)로 적힐 수 있어 둘 다 넣는다
+ */
+const INSTALLED_APP = '/Applications/라노 OS.app/Contents';
+const INSTALLED_PLIST = `${INSTALLED_APP}/Info.plist`;
+export function installedAppFiles(): string[] {
+  const engine = `${INSTALLED_APP}/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${process.arch}`;
+  const files = [INSTALLED_PLIST, `${INSTALLED_APP}/Resources/app.asar`, `${engine}/package.json`, `${engine}/claude`];
+  return [...new Set(files.flatMap((f) => [f.normalize('NFC'), f.normalize('NFD')]))];
+}
+
 function checkReadPath(config: RanoConfig, mission: MissionConfig, raw: string, cwd: string, extraRoots: string[] = []): (LeaderDecision & { blocked?: string }) | null {
   const resolved = absPath(raw, cwd);
   const hit = blockedHit(config, resolved);
@@ -1095,6 +1107,71 @@ function trustedRisk(r: { kind: string; program: string; targets: string[] }, co
   return false;
 }
 
+// ---- 믿는 미션의 "보기만" 하는 명령 (0.9.39, 2026-12-24 사용자 결정) ----
+/** 보기 명령 판단에 필요한 것: 작업 폴더, 다시 묻게 끈 꼴, 같은 명령에서 설정값을 바꾸는지(GH_HOST·GH_REPO 로 다른 곳을 볼 수 있음) */
+interface ViewContext {
+  targets: string[];
+  off: ReadonlySet<string>;
+  settings: boolean;
+}
+/** gh 의 jq 식이 환경 변수(토큰이 있을 수 있음)나 다른 입력을 읽는지 */
+const JQ_READS_ELSE = /\benv\b|\$ENV|\binputs?\b|\bimport\b|\binclude\b|\$__/;
+type OptCheck = (v: string) => boolean;
+const GH_JSON: OptCheck = (v) => /^[A-Za-z]+(,[A-Za-z]+)*$/.test(v);
+const GH_JQ: OptCheck = (v) => v.length > 0 && !JQ_READS_ELSE.test(v);
+const GH_LIMIT: OptCheck = (v) => /^\d{1,4}$/.test(v);
+const GH_STATE: OptCheck = (v) => /^(open|closed|merged|all)$/.test(v);
+const GH_OUT: Record<string, OptCheck> = { '--json': GH_JSON, '--jq': GH_JQ, '-q': GH_JQ };
+/** 묻지 않는 gh 하위 명령과 옵션. 여기 없는 것(create·edit·delete·upload·download·api·--web·--repo 등)은 모두 묻는다 */
+const GH_VIEWS: ReadonlyMap<string, { words: number; values: Record<string, OptCheck>; flags: readonly string[] }> = new Map([
+  ['release view', { words: 1, values: GH_OUT, flags: [] }],
+  ['release list', { words: 0, values: { ...GH_OUT, '--limit': GH_LIMIT, '-L': GH_LIMIT }, flags: ['--exclude-drafts', '--exclude-pre-releases'] }],
+  ['pr list', { words: 0, values: { ...GH_OUT, '--limit': GH_LIMIT, '-L': GH_LIMIT, '--state': GH_STATE, '-s': GH_STATE }, flags: [] }],
+  ['issue list', { words: 0, values: { ...GH_OUT, '--limit': GH_LIMIT, '-L': GH_LIMIT, '--state': GH_STATE, '-s': GH_STATE }, flags: [] }],
+]);
+const NET_WHY = '인터넷으로 보내기·받기';
+/** 작업 폴더 저장소의 GitHub 릴리즈·PR·이슈를 보기만 하는 gh 명령인지. 괜찮으면 null, 아니면 이유 */
+function ghViewProblem(run: BashRun, ctx: ViewContext): string | null {
+  if (ctx.off.has('gh-view') || ctx.settings || run.viaXargs || run.word !== 'gh') return NET_WHY;
+  if (!ctx.targets.some((t) => insideBoth(run.cwd, t))) return NET_WHY; // 작업 폴더 밖이면 다른 저장소일 수 있다
+  const spec = GH_VIEWS.get(run.args.slice(0, 2).join(' '));
+  if (!spec) return NET_WHY;
+  let words = 0;
+  for (let k = 2; k < run.args.length; k++) {
+    const a = run.args[k];
+    if (!a.startsWith('-')) {
+      if (++words > spec.words || !/^[A-Za-z0-9][\w.+\/-]{0,99}$/.test(a)) return NET_WHY;
+      continue;
+    }
+    if (spec.flags.includes(a)) continue;
+    const eq = a.startsWith('--') ? a.indexOf('=') : -1;
+    const key = eq < 0 ? a : a.slice(0, eq);
+    if (!Object.prototype.hasOwnProperty.call(spec.values, key)) return NET_WHY;
+    if (!spec.values[key](eq < 0 ? run.args[++k] ?? '' : a.slice(eq + 1))) return NET_WHY;
+  }
+  return null;
+}
+/** 설치된 라노 OS(또는 작업 폴더 안 포장본)의 Info.plist 값을 보기만 하는 명령인지: PlistBuddy -c "Print 이름" 파일 · defaults read 파일 [이름] */
+function appInfoProblem(run: BashRun, ctx: ViewContext): string | null {
+  const { name, word, args, cwd } = run;
+  const why = `앱이 모르는 프로그램: ${name}`;
+  if (ctx.off.has('app-info') || run.viaXargs) return why;
+  let file: string;
+  if (name === 'PlistBuddy') {
+    if (word !== '/usr/libexec/PlistBuddy' || args.length !== 3 || args[0] !== '-c' || !/^Print( :?[A-Za-z0-9_:]+)?$/.test(args[1])) return why;
+    file = args[2];
+  } else {
+    if (word !== 'defaults' || args[0] !== 'read' || args.length < 2 || args.length > 3 || (args.length === 3 && !/^[A-Za-z0-9_]+$/.test(args[2]))) return why;
+    if (!args[1].startsWith('/')) return why; // 경로가 아니면 다른 앱의 설정을 읽는다
+    file = /\.plist$/.test(args[1]) ? args[1] : `${args[1]}.plist`;
+  }
+  const abs = path.resolve(cwd, expandHome(file));
+  if (abs.normalize('NFC') === INSTALLED_PLIST.normalize('NFC')) return null;
+  return path.basename(abs) === 'Info.plist' && ctx.targets.some((t) => insideBoth(abs, t)) ? null : why;
+}
+/** 보기 명령(gh·Info.plist 값·원격 가지 이름)뿐이라는 판단 근거 */
+const VIEW_ONLY_REASON = /^(gh|PlistBuddy|defaults) \(판단이 필요한 명령\)$|^git ls-remote \(원격 가지 이름 읽기\)$/;
+
 /** 믿는 미션에서 넘어갈 수 있는 판단 근거: 커밋에 넣을 파일 고르기(git add 파일 이름. 커밋은 그대로 승인. -A·. 은 앞에서 막힘), 원격 최신 이력 받기(git fetch. 작업 파일은 안 바뀜), 개발 서버 끄기·이 맥 안 주소 확인 */
 const TRUST_OK_REASON = /^(git add \(파일 이름\)|git ls-remote \(원격 가지 이름 읽기\)|git fetch \(받아오기\)|git (merge|pull)( \S+)? \(받아오기\)|git apply --cached \(담기\)|pkill \(판단이 필요한 명령\)|curl \(판단이 필요한 명령\))$/;
 
@@ -1330,6 +1407,8 @@ let createdNow: string[] = [];
 let offNow: ReadonlySet<string> = NO_OFF;
 /** 지금 판단하는 미션이 화면 찍기를 묻지 않게 켜 둔 미션인지(trustedBashProblem 이 넣어 준다) (0.9.33) */
 let screenNow = false;
+/** 지금 판단하는 명령의 보기 명령 판단 자료(trustedBashProblem 이 넣어 준다) (0.9.39) */
+let viewNow: ViewContext | null = null;
 
 /**
  * 믿는 미션에서 이 프로그램 실행을 바로 해도 되는지. 괜찮으면 null, 아니면 쉬운 말 이유.
@@ -1340,6 +1419,11 @@ export function trustedRunProblem(run: BashRun, roots: string[], allowed: string
   if (depth > 3) return '명령을 너무 여러 겹 감쌈';
   const { name, args, cwd } = run;
   const outside = () => outsidePathArg(args, cwd, allowed, name);
+  // 보기만 하는 명령: 작업 폴더 저장소의 GitHub 릴리즈·목록, 설치된 라노 OS 의 판 번호 (0.9.39)
+  if (viewNow && !localTool) {
+    if (name === 'gh') return ghViewProblem(run, viewNow);
+    if (name === 'PlistBuddy' || name === 'defaults') return appInfoProblem(run, viewNow);
+  }
   // 경로를 붙여 부른 프로그램(./scripts/x.sh, tools/run): 작업 폴더·시안·임시 폴더 안의 스크립트 파일이면 실행, 밖이면 묻는다.
   // 이름이 해석기·npm 류·아는 프로그램이면(.venv/bin/python, node_modules/.bin/tsx) 아래에서 이름으로 같은 검사(코드 옵션 등)를 한 번 더 한다
   if (run.word.includes('/')) {
@@ -1664,7 +1748,10 @@ export function trustedBashProblem(
   const ffOnly = allowFf && kind === 'commit' && !!b.syncOnly && b.reasons.every((r) => /^git (merge|pull)( \S+)? \(받아오기\)$|^git fetch \(받아오기\)$/.test(r));
   if (kind !== 'write' && kind !== 'command' && !ffOnly) return '커밋·삭제·DB·배포·작업 폴더 밖 쓰기'; // 그대로 승인함
   if (b.modeChange || (b.linkSources ?? []).length) return '권한 바꾸기·바로가기 만들기';
-  const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts, off));
+  const view: ViewContext = { targets: mission.targets.map((t) => path.resolve(t)), off, settings: b.reasons.some((r) => r.includes('설정값')) };
+  const ghRuns = (b.runs ?? []).filter((r) => r.name === 'gh');
+  const ghViews = ghRuns.length > 0 && ghRuns.every((r) => ghViewProblem(r, view) === null); // gh 가 모두 보기뿐일 때만 인터넷 위험을 넘어간다
+  const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts, off) && !(ghViews && r.kind === 'network' && r.program === 'gh'));
   if (r1) return r1.kind === 'network' ? '인터넷으로 보내기·받기' : r1.kind === 'kill' ? '프로그램 끄기' : r1.kind === 'delete' ? '지우기' : '권한 바꾸기';
   // 시안·임시 폴더로 옮겨 가서(cd) 하는 일: 실행 위치가 모두 시안·임시 폴더 안이면 "폴더 밖에서 실행"은 넘어간다(쓰는 파일·돌리는 프로그램은 아래에서 그대로 본다) (0.9.33)
   const cwdInScratch = !!b.cwdOutside?.length && b.cwdOutside.every((d) => scratch.some((s) => insideBoth(d, s)));
@@ -1681,6 +1768,7 @@ export function trustedBashProblem(
   createdNow = b.writePaths.filter((p) => scratch.some((s) => insideBoth(path.dirname(p), s)));
   offNow = off;
   screenNow = mission.screenShots === true;
+  viewNow = view;
   try {
     for (const run of b.runs ?? []) {
       // 앱에 딸린 문서용 파이썬(데이터 폴더 tools/python)은 작업 폴더 밖에 있어도 아는 프로그램으로 본다 (2026-11-19 사용자 결정).
@@ -1693,6 +1781,7 @@ export function trustedBashProblem(
     createdNow = [];
     offNow = NO_OFF;
     screenNow = false;
+    viewNow = null;
   }
   // 작업 폴더 안 파일 고치기를 다시 묻게 꺼 두었으면, 명령으로 작업 폴더 파일을 바꾸는 것도 묻는다(시안·임시 폴더 쓰기는 그대로)
   if (off.has('repo-write') && b.writePaths.some((p) => !scratch.some((s) => insideBoth(p, s)))) return '작업 폴더 안 파일 고치기(다시 묻게 꺼 둠)';
@@ -1887,7 +1976,9 @@ export function decideApprovalStage(
   const trust = !!(actor.trustRepo && mission.trustRepo && !actor.planBlocked);
   // 읽기만 하는 과제: 정해 둔 앱 기록 파일도 바로 읽기(S5-A). 비밀·대화 기록은 넣지 않는다
   // 이 리더 대화가 남긴 큰 도구 결과·뒤에서 돌린 작업 출력(엔진이 보관하는 폴더)도 읽기만 바로 (0.9.14)
-  const logRoots = [...(actor.appLogs ? appLogRoots(config, mission) : []), ...(actor.ownOutputs ?? [])];
+  // 믿는 미션: 읽기만 하는 과제가 아니어도 정해 둔 앱 기록과 설치된 라노 OS 정보 파일을 바로 읽는다(다른 구역 미션이 있으면 앱 전체 기록은 빠짐, appLogRoots) (0.9.39)
+  const appInfo = mission.trustRepo === true && !off.has('app-info');
+  const logRoots = [...(actor.appLogs || appInfo ? appLogRoots(config, mission) : []), ...(appInfo ? installedAppFiles() : []), ...(actor.ownOutputs ?? [])];
   // 읽기·검색: 2단계와 같음
   if (READ_TOOLS.has(toolName)) {
     const d = decideLeaderTool(config, mission, toolName, input, cwd, actor.isSubagent, undefined, logRoots);
@@ -2008,6 +2099,9 @@ export function decideApprovalStage(
       // 앞으로 감기로만 받기: 다른 과제가 같은 폴더에서 돌 때의 경고(H4-A)를 거친 뒤에 바로 허용한다(부르는 쪽 guard 가 trustedSync 를 본다)
       if (why && bt.kind === 'commit' && !off.has('git-ff') && trustedBashProblem(mission, 'commit', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), true, off) === null) trustedSync = true;
       if (why) trustNote = `\n믿는 미션이지만 묻는 이유: ${redactCommand(why)}`;
+    } else if (mission.trustRepo && kind === 'command' && !b.writePaths.length && b.reasons.every((r) => VIEW_ONLY_REASON.test(r)) && trustedBashProblem(mission, kind, b, [], command, undefined, roots, [], false, off) === null) {
+      // 믿는 미션의 읽기만 하는 과제·기획 결정 전: 보기 명령뿐이면 바로 (0.9.39)
+      return { type: 'allow', reason: `믿는 미션, 보기 명령: ${b.reasons.join('; ')}` };
     }
     return {
       type: 'ask',
