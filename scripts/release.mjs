@@ -2,7 +2,7 @@
 // 결과: out/rano-os-<버전>-mac-arm64.zip  — GitHub Releases 에 올려 받게 한다.
 // Apple 개발자 인증서가 없으므로 받은 사람은 처음 한 번 "그래도 열기"를 눌러야 한다(README 참고).
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +16,19 @@ if (!existsSync(app)) {
   process.exit(1);
 }
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit' });
+
+// 회의 녹음에 꼭 필요한 것이 포장본에 들어갔는지 본다. 0.9.37 은 받아쓰기 프로그램이 빠진 채 나가 녹음이 안 됐다.
+const helper = path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'native', 'bin', 'rano-transcribe');
+try {
+  accessSync(helper, constants.X_OK);
+} catch {
+  console.error('포장된 앱에 받아쓰기 프로그램(native/bin/rano-transcribe)이 없어요. npm run build:native 로 만든 뒤 npm run package 로 다시 포장해 주세요.');
+  process.exit(1);
+}
+if (!readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf-8').includes(readFileSync(path.join(root, 'native', 'Info-extra.plist'), 'utf-8').match(/<string>(.+)<\/string>/)[1])) {
+  console.error('포장된 앱에 마이크 사용 안내 글(native/Info-extra.plist)이 없어요. npm run package 로 다시 포장해 주세요.');
+  process.exit(1);
+}
 
 // 서명 신원: 이 맥 키체인에 서명용 인증서가 있으면 그것으로 서명한다(RANO_SIGN_IDENTITY 로 이름을 바꿀 수 있다).
 // 이름표 없는 임시 서명(ad-hoc)은 포장할 때마다 신원이 달라져, 맥이 준 허락(손쉬운 사용·화면 기록 등)이 새 버전에서 풀린다.
