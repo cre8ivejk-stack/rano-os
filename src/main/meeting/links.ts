@@ -66,7 +66,7 @@ function seconds(clock: string): number {
 
 function parseLine(kind: 'todo' | 'decision', line: string): Parsed | null {
   const at = /\[((?:\d+:)?\d{1,2}:\d{2})/.exec(line)?.[1];
-  let text = line.replace(/\[(?:\d+:)?\d{1,2}:\d{2}[^\]]*\]/g, ' ').replace(/\(메모\)/g, ' ').replace(/\*\*/g, '');
+  let text = line.replace(/\[(?:\d+:)?\d{1,2}:\d{2}[^\]]*\]/g, ' ').replace(/\[자료[^\]]*\]/g, ' ').replace(/\(메모\)/g, ' ').replace(/\*\*/g, '');
   const known = (v: string | undefined) => {
     const s = oneLine(v, 60).replace(/[,.]$/, '');
     return s && !/^확인\s*필요/.test(s) ? s : undefined;

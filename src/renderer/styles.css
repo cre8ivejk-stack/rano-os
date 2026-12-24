@@ -1649,6 +1649,11 @@ button.work-chip:hover { border-color: var(--wc); }
 .meet-transcript { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 14px; }
 .meet-line { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 14px; line-height: 1.55; }
 .meet-at { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.meet-shot { display: flex; gap: 10px; align-items: flex-start; margin: 5px 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
+.meet-shot-pic { flex: 0 1 220px; min-width: 90px; border: 1px solid var(--line); border-radius: 6px; padding: 0; background: var(--panel); cursor: zoom-in; overflow: hidden; }
+.meet-shot-pic img { display: block; width: 100%; max-height: 150px; object-fit: contain; }
+.meet-shot-info { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 13px; }
+.meet-shot-skip .meet-shot-pic { opacity: 0.45; }
 .meet-partial { color: var(--muted); font-size: 14px; padding: 5px 0 5px 46px; }
 .meet-partial:empty { display: none; }
 .meet-notes { min-height: 0; display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--line); padding: 18px 14px 12px; }

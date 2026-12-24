@@ -741,6 +741,9 @@ export interface RanoApi {
   meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
   meetingMakeMinutes(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>; // 받아쓴 글·메모를 Claude 로 보내 초안을 만든다
   meetingsSearch(q: string): Promise<{ id: string; snippet: string }[]>;
+  meetingShotAdd(id: string, shot: { mime: string; data: string; at: number }): Promise<{ ok: boolean; message?: string; shots?: MeetingShot[] }>; // 회의 중 본 자료 그림(data 는 base64)
+  meetingShotData(id: string, shotId: string): Promise<string | null>; // data URL
+  meetingShotSet(id: string, shotId: string, change: 'use' | 'skip' | 'remove'): Promise<MeetingShot[] | null>;
   meetingSetItem(id: string, itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }): Promise<Meeting | null>;
   meetingApply(id: string, itemIds: string[]): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
   meetingCarry(id: string): Promise<MeetingCarry[]>;
@@ -782,11 +785,20 @@ export interface MeetingCarry {
   meetingTitle: string;
   at: string;
 }
+export interface MeetingShot {
+  id: string;
+  n: number; // 「본 자료 n」. 지워도 다른 그림의 번호는 그대로다
+  at: number; // 본 시각(초)
+  mime: string;
+  late?: boolean; // 녹음 중이 아닐 때 넣어 본 시각을 모름
+  skip?: boolean; // 회의록에 쓰지 않음(Claude 로 보내지 않는다)
+}
 export interface MeetingMinutes {
   text: string; // 회의록 글(## 요약 · 결정 · 할 일 · 확인 필요)
   createdAt: string;
   editedAt?: string; // 사용자가 고친 때
   lines: number; // 초안을 만들 때 있던 받아쓴 문장 수(뒤에 더 녹음했는지 알려 주는 데 쓴다)
+  shots?: number[]; // 초안을 만들 때 함께 읽은 본 자료 번호
 }
 export interface Meeting {
   id: string;
@@ -806,6 +818,8 @@ export interface Meeting {
   split?: boolean; // 말한 사람 나누기(녹음하는 동안만 소리를 임시로 두고 끝나면 지움)
   speakerCount?: number; // 말한 사람 수(없으면 자동)
   speakerNames?: Record<string, string>; // 사람 번호 → 이름
+  shots?: MeetingShot[]; // 회의 중에 본 자료 그림(본 시각 순). 그림 파일은 meetings/<id>-shots/
+  shotSeq?: number; // 마지막으로 쓴 본 자료 번호
 }
 export interface MeetingSummary {
   id: string;

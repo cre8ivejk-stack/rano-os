@@ -1,6 +1,7 @@
 // 회의 탭 (0.9.36, 1단계): 대면 회의를 맥 마이크로 듣고, 맥 안에서 받아쓴 글을 실시간으로 보여 준다.
 // 소리는 16kHz 조각으로 본체에 넘기고, 본체가 맥 안 받아쓰기 프로그램에 흘려 넣는다. 소리는 남기지 않는다(말한 사람을 나눌 때만 끝날 때까지 임시로 둔다).
 // 글은 모두 textContent 로 넣는다.
+import { openImage } from './attach.js';
 import { el, formatWhen, renderRich } from './dom.js';
 import { clock, renderLinks, type LinkContext } from './meetingLinks.js';
 
@@ -15,6 +16,30 @@ function markedLine(segments: MeetingSegment[], t: number): number {
   });
   return hit;
 }
+
+const SHOT_SIDE = 2000; // 긴 쪽 픽셀. 작은 글씨가 읽히면서 보내는 양이 너무 커지지 않는 크기
+const SHOT_PNG_MAX = 1_600_000; // PNG 가 이보다 크면(사진 같은 화면) JPEG 로 줄인다(base64 글자 수)
+
+/** 붙여 넣은 그림을 알맞은 크기의 png·jpg 로 바꾼다 */
+async function shrink(file: Blob): Promise<{ mime: string; data: string }> {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, SHOT_SIDE / Math.max(bmp.width, bmp.height));
+  const c = el('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d');
+  if (!g) throw new Error('canvas');
+  g.fillStyle = '#fff'; // 투명한 곳이 JPEG 에서 검게 되지 않게
+  g.fillRect(0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  let url = c.toDataURL('image/png');
+  if (url.length > SHOT_PNG_MAX) url = c.toDataURL('image/jpeg', 0.88);
+  return { mime: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1) };
+}
+
+const imagesIn = (d: DataTransfer | null): File[] => Array.from(d?.files ?? []).filter((f) => f.type.startsWith('image/'));
 
 /** 마이크 소리를 16kHz·16비트 조각으로 바꿔 넘긴다 */
 class MicRecorder {
@@ -102,6 +127,9 @@ export class MeetingsView {
   private readonly notes = el('textarea', 'meet-notes-input');
   private readonly notesState = el('span', 'meet-muted');
   private readonly lines = el('div', 'meet-lines');
+  private rows: HTMLElement[] = []; // 받아쓴 문장 줄(segments 와 같은 순서). lines 안에는 그 사이에 본 자료 그림도 있다
+  private readonly shotUrls = new Map<string, string>();
+  private readonly shotInput = el('input');
   private readonly partial = el('div', 'meet-partial');
   private readonly statusText = el('span', 'meet-status');
   private readonly timer = el('span', 'meet-timer');
@@ -137,7 +165,36 @@ export class MeetingsView {
     this.notes.addEventListener('input', () => this.saveNotesSoon());
     this.notesBox.append(this.notes, this.notesState);
 
-    root.append(side, this.main, this.notesBox);
+    this.shotInput.type = 'file';
+    this.shotInput.accept = 'image/*';
+    this.shotInput.multiple = true;
+    this.shotInput.hidden = true;
+    this.shotInput.addEventListener('change', () => {
+      void this.addShots(Array.from(this.shotInput.files ?? []));
+      this.shotInput.value = '';
+    });
+    // 캡처한 그림은 회의 탭 어디서나 ⌘V 로 넣는다
+    document.addEventListener('paste', (e) => {
+      if (this.root.hidden || !this.current) return;
+      const files = imagesIn(e.clipboardData);
+      if (!files.length) return;
+      // 엑셀·워드에서 복사하면 글과 그림이 함께 온다. 글 칸에 붙일 때는 글로 넣는다
+      if (e.target instanceof Element && e.target.closest('input, textarea') && e.clipboardData?.getData('text/plain')) return;
+      e.preventDefault();
+      void this.addShots(files);
+    });
+    root.addEventListener('dragover', (e) => {
+      if (this.current && Array.from(e.dataTransfer?.items ?? []).some((it) => it.kind === 'file')) e.preventDefault();
+    });
+    root.addEventListener('drop', (e) => {
+      if (!this.current || !e.dataTransfer?.files.length) return;
+      e.preventDefault();
+      const files = imagesIn(e.dataTransfer);
+      if (files.length) void this.addShots(files);
+      else this.say('그림 파일만 넣을 수 있어요.');
+    });
+
+    root.append(side, this.main, this.notesBox, this.shotInput);
     rano.onMeetingEvent((e) => this.onEvent(e));
     this.renderMain();
   }
@@ -258,7 +315,7 @@ export class MeetingsView {
       const empty = el('div', 'meet-empty');
       empty.appendChild(el('p', 'empty-title', '대면 회의를 맥 마이크로 받아써요.'));
       empty.appendChild(el('p', 'empty-example', '왼쪽 [+ 새 회의]를 누르고, 참석자에게 녹음을 알린 뒤 [녹음 시작]을 눌러요.'));
-      empty.appendChild(el('p', 'meet-muted', '받아쓰기는 이 맥 안에서 해요. 소리는 밖으로 나가지 않고, 회의가 끝나면 남기지 않아요. 회의록 초안을 만들 때만 받아쓴 글이 Claude 로 보내져요.'));
+      empty.appendChild(el('p', 'meet-muted', '받아쓰기는 이 맥 안에서 해요. 소리는 밖으로 나가지 않고, 회의가 끝나면 남기지 않아요. 회의록 초안을 만들 때만 받아쓴 글과 본 자료 그림이 Claude 로 보내져요.'));
       this.main.appendChild(empty);
       return;
     }
@@ -296,13 +353,16 @@ export class MeetingsView {
     consent.append(box, document.createTextNode(' 참석자에게 녹음한다고 알렸어요'));
 
     const bar = el('div', 'meet-bar');
+    const pic = el('button', 'btn', '그림 넣기');
+    pic.type = 'button';
+    pic.title = '그림 파일을 골라 넣어요. 캡처한 그림은 ⌘V 로 바로 넣을 수 있어요';
+    pic.addEventListener('click', () => this.shotInput.click());
     if (recording) {
       const pause = el('button', 'btn', this.rec?.paused ? '다시 듣기' : '잠시 멈춤');
       pause.type = 'button';
       pause.addEventListener('click', () => this.togglePause());
       const end = el('button', 'btn btn-reject', '회의 끝내기');
       end.type = 'button';
-      end.disabled = this.busy;
       end.addEventListener('click', () => void this.stop());
       const mark = el('button', 'btn', '★ 중요');
       mark.type = 'button';
@@ -313,13 +373,13 @@ export class MeetingsView {
       });
       const lv = el('span', 'meet-level');
       lv.appendChild(this.level);
-      bar.append(el('span', 'meet-rec-dot'), this.timer, lv, mark, pause, end, this.statusText);
+      bar.append(el('span', 'meet-rec-dot'), this.timer, lv, mark, pic, pause, end, this.statusText);
     } else {
       const start = el('button', 'btn btn-confirm', m.segments.length ? '이어서 녹음' : '녹음 시작');
       start.type = 'button';
       start.disabled = this.busy || !m.consent || this.splitting.has(m.id);
       start.addEventListener('click', () => void this.start());
-      bar.append(start);
+      bar.append(start, pic);
       if (m.segments.length || m.notes) {
         const copy = el('button', 'btn', '받아쓴 글과 메모 복사');
         copy.type = 'button';
@@ -333,10 +393,12 @@ export class MeetingsView {
     if (m.interrupted) this.say('녹음 중에 앱이 꺼져서 그때까지 받아쓴 글만 남았어요.');
 
     this.lines.replaceChildren();
+    this.rows = [];
     for (const s of m.segments) this.addLine(s);
+    this.renderShots();
     this.partial.textContent = '';
     const scroll = el('div', 'meet-transcript');
-    if (!m.segments.length && !recording) scroll.appendChild(el('p', 'meet-muted', '받아쓴 글이 여기에 보여요.'));
+    if (!m.segments.length && !m.shots?.length) scroll.appendChild(el('p', 'meet-muted', recording ? '회의하면서 본 자료를 캡처해 ⌘V 로 넣으면 여기에 시각과 함께 남아요.' : '받아쓴 글이 여기에 보여요. 회의하면서 본 자료는 캡처해 ⌘V 로 넣어요.'));
     scroll.append(this.lines, this.partial);
 
     this.main.append(head, consent, this.speakerRow(m, recording), bar, this.message, scroll);
@@ -349,7 +411,7 @@ export class MeetingsView {
     const row = el('div', 'meet-line');
     const star = el('button', 'meet-star', '☆');
     star.type = 'button';
-    star.addEventListener('click', () => this.toggleStar(Array.from(this.lines.children).indexOf(row)));
+    star.addEventListener('click', () => this.toggleStar(this.rows.indexOf(row)));
     row.append(star, el('span', 'meet-at', clock(s.start)));
     if (s.speaker) {
       const who = el('span', `meet-who meet-who-${(s.speaker - 1) % 6}`, this.speakerName(s.speaker));
@@ -357,7 +419,107 @@ export class MeetingsView {
       row.appendChild(who);
     }
     row.appendChild(el('span', 'meet-text', s.text));
-    this.lines.appendChild(row);
+    this.rows.push(row);
+    // 말하는 중에 넣은 그림은 그 말이 확정된 뒤 그 줄 아래에 온다
+    const after = Array.from(this.lines.querySelectorAll<HTMLElement>('.meet-shot')).find((x) => Number(x.dataset.at) >= s.start);
+    this.lines.insertBefore(row, after ?? null);
+  }
+
+  // ---- 본 자료 그림 ----
+  private async addShots(files: File[]): Promise<void> {
+    const id = this.current?.id;
+    if (!id) return;
+    const recording = this.recId === id;
+    const at = recording ? this.seconds() : 0; // 줄이는 동안 시간이 가기 전에 본 시각을 잡아 둔다
+    let problem = '';
+    let added = 0;
+    for (const f of files) {
+      const pic = await shrink(f).catch(() => null);
+      const r = pic ? await rano.meetingShotAdd(id, { ...pic, at }).catch(() => ({ ok: false, message: '그림을 저장하지 못했어요.', shots: undefined })) : { ok: false, message: '이 그림은 읽지 못했어요. 화면을 캡처해서 넣어 주세요.', shots: undefined };
+      if (!r.ok) problem = r.message ?? '그림을 넣지 못했어요.';
+      else {
+        added++;
+        this.applyShots(id, r.shots ?? []);
+      }
+    }
+    if (this.current?.id !== id) return;
+    this.say(problem);
+    if (!added) return;
+    if (recording) {
+      this.statusText.textContent = `${clock(at)} 에 본 자료로 넣었어요.`;
+      this.scrollDown();
+    } else this.lines.querySelector('.meet-shot:last-of-type')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  private applyShots(id: string, shots: MeetingShot[]): void {
+    if (this.current?.id !== id) return;
+    this.current.shots = shots;
+    this.renderShots();
+    if (!this.editing) this.renderMinutes(); // 고치는 중이면 적던 글을 건드리지 않는다
+  }
+
+  private async setShot(shot: MeetingShot, change: 'use' | 'skip' | 'remove'): Promise<void> {
+    const id = this.current?.id;
+    if (!id) return;
+    if (change === 'remove' && !window.confirm(`본 자료 ${shot.n} 그림을 지울까요? 되돌릴 수 없어요.`)) return;
+    const shots = await rano.meetingShotSet(id, shot.id, change).catch(() => null);
+    if (!shots) {
+      this.renderShots();
+      return this.say('바꾸지 못했어요. 잠시 뒤에 다시 해 주세요.');
+    }
+    if (change === 'remove') this.shotUrls.delete(shot.id);
+    this.applyShots(id, shots);
+  }
+
+  /** 받아쓴 글 사이, 본 시각 자리에 그림을 끼운다 */
+  private renderShots(): void {
+    const m = this.current;
+    for (const x of Array.from(this.lines.querySelectorAll('.meet-shot'))) x.remove();
+    if (!m) return;
+    for (const shot of m.shots ?? []) {
+      const next = m.segments.findIndex((s) => s.start > shot.at);
+      this.lines.insertBefore(this.shotRow(m.id, shot), next < 0 ? null : this.rows[next] ?? null);
+    }
+  }
+
+  private shotRow(id: string, shot: MeetingShot): HTMLElement {
+    const name = `본 자료 ${shot.n}`;
+    const row = el('div', `meet-shot${shot.skip ? ' meet-shot-skip' : ''}`);
+    row.dataset.at = String(shot.at);
+    row.dataset.n = String(shot.n);
+    const open = el('button', 'meet-shot-pic');
+    open.type = 'button';
+    open.title = '크게 보기';
+    open.setAttribute('aria-label', `${name} 크게 보기`);
+    const img = el('img');
+    img.alt = name;
+    open.appendChild(img);
+    const known = this.shotUrls.get(shot.id);
+    if (known) img.src = known;
+    else void rano.meetingShotData(id, shot.id).catch(() => null).then((url) => {
+      if (!url) return open.replaceChildren(el('span', 'meet-muted', '그림 없음'));
+      this.shotUrls.set(shot.id, url);
+      img.src = url;
+    });
+    open.addEventListener('click', () => {
+      if (img.src) openImage(img.src, name);
+    });
+    const info = el('div', 'meet-shot-info');
+    info.appendChild(el('b', undefined, name));
+    const use = el('label', 'meet-consent');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = !shot.skip;
+    box.addEventListener('change', () => void this.setShot(shot, box.checked ? 'use' : 'skip'));
+    use.append(box, document.createTextNode(' 회의록에 쓰기'));
+    const del = el('button', 'btn btn-plain btn-small', '지우기');
+    del.type = 'button';
+    del.setAttribute('aria-label', `${name} 지우기`);
+    del.addEventListener('click', () => void this.setShot(shot, 'remove'));
+    info.append(use, del);
+    row.append(el('span', 'meet-at', shot.late ? '따로' : clock(shot.at)), open, info);
+    if (shot.late) row.title = '녹음 중이 아닐 때 넣어서 본 시각은 몰라요';
+    return row;
   }
 
   private speakerName(n: number): string {
@@ -386,7 +548,7 @@ export class MeetingsView {
     const m = this.current;
     if (!m) return;
     const on = new Set((m.marks ?? []).map((t) => markedLine(m.segments, t)));
-    Array.from(this.lines.children).forEach((row, i) => {
+    this.rows.forEach((row, i) => {
       const star = row.querySelector('.meet-star');
       if (!star) return;
       row.classList.toggle('meet-line-star', on.has(i));
@@ -493,26 +655,36 @@ export class MeetingsView {
   private jump(sec: number): void {
     const m = this.current;
     // 회의록의 시각은 초 아래를 버린 값이라, 그 초 안에 시작한 줄까지 본다
-    const row = m ? this.lines.children[markedLine(m.segments, sec + 0.99)] : undefined;
+    this.flash(m ? this.rows[markedLine(m.segments, sec + 0.99)] : undefined);
+  }
+
+  private flash(row: HTMLElement | null | undefined): void {
     if (!row) return;
     row.scrollIntoView({ block: 'center', behavior: 'smooth' });
     row.classList.remove('meet-line-flash');
-    void (row as HTMLElement).offsetWidth; // 다시 눌러도 반짝이게
+    void row.offsetWidth; // 다시 눌러도 반짝이게
     row.classList.add('meet-line-flash');
   }
 
-  /** 회의록 글의 [12:40] 을 누를 수 있게 바꾼다 */
+  /** 회의록 글의 [12:40]·[자료 1] 을 누를 수 있게 바꾼다 */
   private linkTimes(view: HTMLElement): void {
     const walk = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
     const texts: Text[] = [];
     while (walk.nextNode()) texts.push(walk.currentNode as Text);
     for (const t of texts) {
-      const parts = t.data.split(/((?:\d+:)?\d{1,2}:\d{2}(?=[^\[\]]*\]))/);
+      const parts = t.data.split(/((?:(?:\d+:)?\d{1,2}:\d{2}|자료\s*\d+)(?=[^\[\]]*\]))/);
       if (parts.length < 2) continue;
       t.replaceWith(...parts.map((p, i) => {
         if (i % 2 === 0) return document.createTextNode(p);
+        const n = /^자료\s*(\d+)$/.exec(p)?.[1];
+        if (n && !this.current?.shots?.some((x) => x.n === Number(n))) return document.createTextNode(p); // 지운 그림
         const b = el('button', 'meet-time', p);
         b.type = 'button';
+        if (n) {
+          b.title = '회의 중에 본 그림으로';
+          b.addEventListener('click', () => this.flash(this.lines.querySelector<HTMLElement>(`.meet-shot[data-n="${n}"]`)));
+          return b;
+        }
         b.title = '받아쓴 글의 이 자리로';
         b.addEventListener('click', () => this.jump(p.split(':').reduce((a, n) => a * 60 + Number(n), 0)));
         return b;
@@ -685,7 +857,7 @@ export class MeetingsView {
   /** 회의록 칸: 끝난 회의에서만 보인다. 녹음 중에는 예전처럼 메모만 보인다 */
   private renderMinutes(): void {
     const m = this.current;
-    const show = !!m && this.recId !== m.id && (m.segments.length > 0 || m.state === 'ended' || !!m.minutes);
+    const show = !!m && this.recId !== m.id && (m.segments.length > 0 || !!m.shots?.length || m.state === 'ended' || !!m.minutes);
     this.minutesBox.hidden = !show;
     this.root.classList.toggle('meet-wide', show);
     this.minutesBox.replaceChildren();
@@ -736,7 +908,7 @@ export class MeetingsView {
       this.minutesBox.appendChild(this.minutesInput);
     } else {
       const view = el('div', 'meet-minutes-text');
-      if (making) view.appendChild(el('p', 'meet-muted', '받아쓴 글과 메모를 읽고 정리하고 있어요. 다른 화면을 봐도 돼요.'));
+      if (making) view.appendChild(el('p', 'meet-muted', '받아쓴 글과 메모, 본 자료를 읽고 정리하고 있어요. 다른 화면을 봐도 돼요.'));
       else if (m.minutes) {
         renderRich(view, m.minutes.text);
         this.linkTimes(view);
@@ -744,10 +916,13 @@ export class MeetingsView {
       else view.appendChild(el('p', 'meet-muted', '요약·결정·할 일로 정리한 초안이 여기에 보여요.'));
       this.minutesBox.appendChild(view);
     }
+    const used = (m.shots ?? []).filter((x) => !x.skip);
     const foot = !m.minutes || making
-      ? '누르면 받아쓴 글·메모·참석자·제목과, 갈 곳을 고르는 데 쓸 미션·업무·할 일 이름이 Claude 로 보내져요. 소리는 보내지 않아요.'
+      ? `누르면 받아쓴 글·메모·참석자·제목${used.length ? `·본 자료 그림 ${used.length}장` : ''}과, 갈 곳을 고르는 데 쓸 미션·업무·할 일 이름이 Claude 로 보내져요. 소리는 보내지 않아요.${used.length ? ' 그림이 많을수록 사용 한도를 더 써요.' : ''}`
       : m.segments.length > m.minutes.lines
         ? '이 회의록을 만든 뒤에 더 녹음한 글이 있어요. 넣으려면 [다시 만들기]를 눌러 주세요.'
+        : used.some((x) => !m.minutes!.shots?.includes(x.n))
+          ? `이 회의록에 쓰지 않은 본 자료 그림이 있어요. 넣으려면 [다시 만들기]를 눌러 주세요. 본 자료 그림 ${used.length}장이 Claude 로 보내져요.`
         : 'AI 가 쓴 초안이에요. 이름·숫자·날짜는 받아쓴 글과 맞는지 확인해 주세요.';
     this.minutesBox.appendChild(el('p', 'meet-muted meet-minutes-foot', foot));
   }

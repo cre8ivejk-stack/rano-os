@@ -39,6 +39,7 @@ import type {
   MeetingSummary,
   MeetingCarry,
   MeetingItemTo,
+  MeetingShot,
 } from '../shared/types.js' with { 'resolution-mode': 'import' };
 
 const CH_LOAD_HISTORY = 'rano:load-history';
@@ -550,6 +551,15 @@ const api: RanoApi = {
   },
   meetingsSearch(q: string): Promise<{ id: string; snippet: string }[]> {
     return ipcRenderer.invoke('meetings:search', String(q));
+  },
+  meetingShotAdd(id: string, shot: { mime: string; data: string; at: number }): Promise<{ ok: boolean; message?: string; shots?: MeetingShot[] }> {
+    return ipcRenderer.invoke('meetings:shot-add', String(id), { mime: String(shot?.mime ?? ''), data: String(shot?.data ?? ''), at: Number(shot?.at) });
+  },
+  meetingShotData(id: string, shotId: string): Promise<string | null> {
+    return ipcRenderer.invoke('meetings:shot-data', String(id), String(shotId));
+  },
+  meetingShotSet(id: string, shotId: string, change: 'use' | 'skip' | 'remove'): Promise<MeetingShot[] | null> {
+    return ipcRenderer.invoke('meetings:shot-set', String(id), String(shotId), String(change));
   },
   meetingSetItem(id: string, itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }): Promise<Meeting | null> {
     const p: typeof patch = {};

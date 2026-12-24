@@ -214,6 +214,26 @@ export class ImageTray {
   }
 }
 
+/** 그림을 크게 본다. 누르거나 Esc 로 닫는다 */
+export function openImage(src: string, name: string): void {
+  const overlay = el('div', 'image-viewer');
+  const big = el('img');
+  big.src = src;
+  big.alt = name;
+  overlay.appendChild(big);
+  overlay.appendChild(el('p', 'image-viewer-name', `${name} · 누르거나 Esc 로 닫기`));
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') close();
+  };
+  overlay.addEventListener('click', close);
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(overlay);
+}
+
 /** 말풍선 아래 그림 미리보기. 누르면 크게 본다 */
 export function messageImages(list: ChatAttachment[]): HTMLElement {
   const box = el('div', 'msg-images');
@@ -244,23 +264,7 @@ export function messageImages(list: ChatAttachment[]): HTMLElement {
       else btn.replaceChildren(el('span', 'msg-image-missing', '그림 없음'));
     });
     btn.addEventListener('click', () => {
-      if (!img.src) return;
-      const overlay = el('div', 'image-viewer');
-      const big = el('img');
-      big.src = img.src;
-      big.alt = a.name;
-      overlay.appendChild(big);
-      overlay.appendChild(el('p', 'image-viewer-name', `${a.name} · 누르거나 Esc 로 닫기`));
-      const close = () => {
-        overlay.remove();
-        document.removeEventListener('keydown', onKey, true);
-      };
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') close();
-      };
-      overlay.addEventListener('click', close);
-      document.addEventListener('keydown', onKey, true);
-      document.body.appendChild(overlay);
+      if (img.src) openImage(img.src, a.name);
     });
     box.appendChild(btn);
   }

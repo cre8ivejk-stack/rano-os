@@ -671,6 +671,9 @@ interface RanoApi {
   meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
   meetingMakeMinutes(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
   meetingsSearch(q: string): Promise<{ id: string; snippet: string }[]>;
+  meetingShotAdd(id: string, shot: { mime: string; data: string; at: number }): Promise<{ ok: boolean; message?: string; shots?: MeetingShot[] }>; // 회의 중 본 자료 그림(data 는 base64)
+  meetingShotData(id: string, shotId: string): Promise<string | null>; // data URL
+  meetingShotSet(id: string, shotId: string, change: 'use' | 'skip' | 'remove'): Promise<MeetingShot[] | null>;
   meetingSetItem(id: string, itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }): Promise<Meeting | null>;
   meetingApply(id: string, itemIds: string[]): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
   meetingCarry(id: string): Promise<MeetingCarry[]>;
@@ -712,11 +715,20 @@ interface MeetingCarry {
   meetingTitle: string;
   at: string;
 }
+interface MeetingShot {
+  id: string;
+  n: number; // 「본 자료 n」. 지워도 다른 그림의 번호는 그대로다
+  at: number; // 본 시각(초)
+  mime: string;
+  late?: boolean; // 녹음 중이 아닐 때 넣어 본 시각을 모름
+  skip?: boolean; // 회의록에 쓰지 않음(Claude 로 보내지 않는다)
+}
 interface MeetingMinutes {
   text: string;
   createdAt: string;
   editedAt?: string;
   lines: number;
+  shots?: number[]; // 초안을 만들 때 함께 읽은 본 자료 번호
 }
 interface Meeting {
   id: string;
@@ -736,6 +748,7 @@ interface Meeting {
   split?: boolean; // 말한 사람 나누기(녹음하는 동안만 소리를 임시로 두고 끝나면 지움)
   speakerCount?: number; // 말한 사람 수(없으면 자동)
   speakerNames?: Record<string, string>; // 사람 번호 → 이름
+  shots?: MeetingShot[]; // 회의 중에 본 자료 그림(본 시각 순)
 }
 interface MeetingSummary {
   id: string;

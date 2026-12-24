@@ -1,10 +1,11 @@
 // 회의 기록 보관함 (회의 탭, 0.9.36).
 // 회의 하나 = 데이터 폴더 meetings/<id>.json 파일 하나. 받아쓴 글·내 메모·참석자를 담는다.
+// 회의 중에 본 자료 그림은 meetings/<id>-shots/<그림 id>.png|jpg 에 따로 둔다.
 // 소리 자체는 저장하지 않는다(받아쓰기는 녹음하는 동안 맥 안에서 바로 글로 바뀐다).
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Meeting, MeetingItem, MeetingSegment, MeetingState, MeetingSummary } from '../../shared/types.js';
+import type { Meeting, MeetingItem, MeetingSegment, MeetingShot, MeetingState, MeetingSummary } from '../../shared/types.js';
 import { syncItems, type LinkHints, type LinkTargets } from './links.js';
 
 export type { Meeting, MeetingSegment, MeetingState, MeetingSummary };
@@ -12,7 +13,24 @@ export type { Meeting, MeetingSegment, MeetingState, MeetingSummary };
 const ID_RE = /^[0-9a-f-]{36}$/;
 const MAX_TEXT = 20000;
 const MAX_MINUTES = 60000;
+export const MAX_SHOTS = 30; // 회의 하나에 넣는 그림 수
+const MAX_SHOT_BYTES = 5 * 1024 * 1024;
+const SHOT_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' };
 const NO_TARGETS: LinkTargets = { missions: [], works: [], todos: [] };
+
+/** 회의록을 만들 때 함께 보내는 그림 */
+export interface ShotImage {
+  n: number;
+  at: number;
+  late?: boolean;
+  mime: string;
+  data: string; // base64
+}
+
+/** 글자로만 적힌 종류를 믿지 않고 파일 앞머리로 본다 */
+function looksLike(mime: string, b: Buffer): boolean {
+  return mime === 'image/png' ? b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+}
 
 function clip(v: unknown, max: number): string {
   return typeof v === 'string' ? v.slice(0, max) : '';
@@ -89,10 +107,10 @@ export class MeetingStore {
   }
 
   /** 새로 만든 회의록 초안을 넣는다(앞 초안은 바뀐다). lines 는 초안을 만들 때 쓴 문장 수 */
-  setMinutes(id: string, text: string, lines: number, now = new Date(), hints: LinkHints = { todo: [], decision: [] }, targets: LinkTargets = NO_TARGETS): Meeting | null {
+  setMinutes(id: string, text: string, lines: number, now = new Date(), hints: LinkHints = { todo: [], decision: [] }, targets: LinkTargets = NO_TARGETS, shots: number[] = []): Meeting | null {
     const m = this.get(id);
     if (!m) return null;
-    m.minutes = { text: clip(text, MAX_MINUTES), createdAt: now.toISOString(), lines };
+    m.minutes = { text: clip(text, MAX_MINUTES), createdAt: now.toISOString(), lines, ...(shots.length ? { shots } : {}) };
     m.items = syncItems(m.items ?? [], m.minutes.text, hints, targets);
     this.write(m);
     return m;
@@ -105,6 +123,71 @@ export class MeetingStore {
     m.items = m.items.map((x) => (x.id === itemId ? change(x) : x));
     this.write(m);
     return m;
+  }
+
+  private shotFile(id: string, shot: MeetingShot): string | null {
+    const ext = SHOT_EXT[shot.mime];
+    return ID_RE.test(id) && ID_RE.test(shot.id) && ext ? path.join(this.dir, `${id}-shots`, `${shot.id}.${ext}`) : null;
+  }
+
+  /** 회의 중에 본 자료 그림을 넣는다. late 는 녹음 중이 아닐 때 넣은 것(받아쓴 글 맨 뒤에 둔다) */
+  addShot(id: string, input: { mime?: unknown; data?: unknown; at?: unknown }, late = false): { ok: true; meeting: Meeting } | { ok: false; message: string } {
+    const m = this.get(id);
+    if (!m) return { ok: false, message: '그 회의를 찾지 못했어요.' };
+    if ((m.shots?.length ?? 0) >= MAX_SHOTS) return { ok: false, message: `그림은 회의 하나에 ${MAX_SHOTS}장까지 넣을 수 있어요.` };
+    const mime = String(input.mime ?? '');
+    const buf = Buffer.from(typeof input.data === 'string' ? input.data : '', 'base64');
+    if (!SHOT_EXT[mime] || !looksLike(mime, buf)) return { ok: false, message: '그림으로 읽지 못했어요.' };
+    if (buf.length > MAX_SHOT_BYTES) return { ok: false, message: '그림이 너무 커요. 필요한 곳만 캡처해 주세요.' };
+    const at = late ? lastEnd(m) : typeof input.at === 'number' && Number.isFinite(input.at) ? Math.max(0, round(input.at)) : lastEnd(m);
+    const n = (m.shotSeq ?? 0) + 1;
+    const shot: MeetingShot = { id: randomUUID(), n, at, mime, ...(late ? { late: true } : {}) };
+    const f = this.shotFile(id, shot);
+    if (!f) return { ok: false, message: '그림을 저장하지 못했어요.' };
+    mkdirSync(path.dirname(f), { recursive: true });
+    writeFileSync(f, buf);
+    m.shotSeq = n;
+    m.shots = [...(m.shots ?? []), shot].sort((a, b) => a.at - b.at || a.n - b.n);
+    this.write(m);
+    return { ok: true, meeting: m };
+  }
+
+  /** 회의록에 쓸지 고르기 · 지우기(그림 파일도 지운다) */
+  setShot(id: string, shotId: string, change: unknown): Meeting | null {
+    const m = this.get(id);
+    const shot = m?.shots?.find((x) => x.id === shotId);
+    if (!m || !shot) return m;
+    if (change === 'remove') {
+      const f = this.shotFile(id, shot);
+      if (f) rmSync(f, { force: true });
+      m.shots = m.shots!.filter((x) => x !== shot);
+    } else if (change === 'skip') shot.skip = true;
+    else if (change === 'use') delete shot.skip;
+    this.write(m);
+    return m;
+  }
+
+  private readShot(id: string, shot: MeetingShot): string | null {
+    const f = this.shotFile(id, shot);
+    try {
+      return f ? readFileSync(f).toString('base64') : null;
+    } catch {
+      return null;
+    }
+  }
+
+  shotUrl(id: string, shotId: string): string | null {
+    const shot = this.get(id)?.shots?.find((x) => x.id === shotId);
+    const data = shot ? this.readShot(id, shot) : null;
+    return shot && data ? `data:${shot.mime};base64,${data}` : null;
+  }
+
+  /** 회의록을 만들 때 함께 보낼 그림(「회의록에 쓰기」를 끈 것은 뺀다) */
+  shotImages(m: Meeting): ShotImage[] {
+    return (m.shots ?? []).filter((x) => !x.skip).flatMap((x) => {
+      const data = this.readShot(m.id, x);
+      return data ? [{ n: x.n, at: x.at, mime: x.mime, data, ...(x.late ? { late: true } : {}) }] : [];
+    });
   }
 
   /** 말한 사람을 나눈 문장으로 바꾼다. from 번째부터 count 개가 그 녹음의 문장이다 */

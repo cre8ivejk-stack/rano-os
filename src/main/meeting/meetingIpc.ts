@@ -1,7 +1,7 @@
 // 회의 탭과 본체를 잇는 통로 (0.9.36). 녹음은 한 번에 한 회의만 한다.
 // 화면이 마이크 소리를 16kHz 조각으로 보내면, 맥 안 받아쓰기 프로그램에 흘려 넣고 받아쓴 글을 화면에 돌려준다.
 import path from 'node:path';
-import type { MeetingCarry, MeetingEvent, TodoItem } from '../../shared/types.js';
+import type { MeetingCarry, MeetingEvent, MeetingShot, TodoItem } from '../../shared/types.js';
 import { applyItems, editItem, seriesKey, type ApplyDeps, type LinkTargets } from './links.js';
 import { lastEnd, type Meeting, type MeetingStore } from './meetingStore.js';
 import type { MinutesMaker } from './minutes.js';
@@ -18,6 +18,9 @@ export const MEETING_CH = {
   stop: 'meetings:stop',
   minutes: 'meetings:minutes',
   search: 'meetings:search',
+  shotAdd: 'meetings:shot-add',
+  shotData: 'meetings:shot-data',
+  shotSet: 'meetings:shot-set',
   item: 'meetings:item',
   apply: 'meetings:apply',
   carry: 'meetings:carry',
@@ -81,6 +84,20 @@ export function registerMeetingIpc(d: MeetingIpcDeps): { close: () => void } {
   });
   d.ipc.handle(MEETING_CH.search, (_e, q) => d.store.search(sid(q)));
   d.ipc.handle(MEETING_CH.update, (_e, id, patch) => d.store.update(sid(id), patch && typeof patch === 'object' ? patch : {}));
+
+  // 회의 중에 본 자료 그림: 이 맥에만 저장하고, 회의록을 만들 때만 Claude 로 보낸다
+  d.ipc.handle(MEETING_CH.shotAdd, (_e, rawId, input): { ok: boolean; message?: string; shots?: MeetingShot[] } => {
+    const id = sid(rawId);
+    try {
+      const r = d.store.addShot(id, input && typeof input === 'object' ? input : {}, live?.id !== id);
+      return r.ok ? { ok: true, shots: r.meeting.shots } : r;
+    } catch (e) {
+      console.error('[meeting] 그림 저장 실패:', e);
+      return { ok: false, message: '그림을 저장하지 못했어요.' };
+    }
+  });
+  d.ipc.handle(MEETING_CH.shotData, (_e, id, shotId) => d.store.shotUrl(sid(id), sid(shotId)));
+  d.ipc.handle(MEETING_CH.shotSet, (_e, id, shotId, change) => d.store.setShot(sid(id), sid(shotId), change)?.shots ?? null);
 
   d.ipc.handle(MEETING_CH.start, async (_e, rawId) => {
     const id = sid(rawId);
@@ -201,9 +218,10 @@ export function registerMeetingIpc(d: MeetingIpcDeps): { close: () => void } {
     making.set(id, abort);
     try {
       const targets = d.links?.targets();
-      const r = await d.makeMinutes(m, abort, targets);
+      const shots = d.store.shotImages(m);
+      const r = await d.makeMinutes(m, abort, targets, shots);
       if (!r.ok) return { ok: false, message: r.message };
-      return { ok: true, meeting: d.store.setMinutes(id, r.text, m.segments.length, undefined, r.hints, targets) };
+      return { ok: true, meeting: d.store.setMinutes(id, r.text, m.segments.length, undefined, r.hints, targets, shots.map((x) => x.n)) };
     } catch {
       return { ok: false, message: '회의록을 저장하지 못했어요. 잠시 뒤에 다시 눌러 주세요.' };
     } finally {
