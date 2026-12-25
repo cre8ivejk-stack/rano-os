@@ -515,7 +515,7 @@ export class MissionLeader implements MissionLeaderApi {
     );
     // 과제마다 바뀌는 미션 자료(코드 지도·미션 기억)는 시스템 프롬프트가 아니라 과제 글 끝에 붙인다. 이어 가는 시도(resume)에는 앞 글에 이미 있다
     if (!resume) prompt = `${prompt}\n\n${buildLeaderMaterial(ctx)}`;
-    // 이미지 만들기(Gemini 구독 계정, 0.9.29): 설정 › 모델에서 켠 때만 도구와 안내를 붙인다
+    // 이미지 만들기(Gemini 구독 계정, 0.9.29): 설정 › 그림 만들기에서 켠 때만 도구와 안내를 붙인다
     const imageOn = mission.stagePolicy === 'approval' && imageAIFrom(config.raw) === 'gemini' && !!imageMaker();
     const imageBlock = imageOn
       ? `\n\n## 이미지 만들기 (Gemini)\n- 일하다가 그림(표지·배너·삽화·아이콘·사진 같은 그림)이 필요하면 mcp__${LEADER_MCP_NAME}__make_image 도구로 만든다. 사용자가 구독 중인 구글 Gemini 로 만들고, 이 과제의 시안 폴더에 저장된다(승인 없음, 추가 요금 없음).\n- 글·코드·문서·조사는 지금처럼 직접 한다. 그림을 SVG·HTML 로 직접 그리지 않는다(도형·도표·화면 와이어프레임은 예외).\n- 팀원에게 그림이 필요한 일을 맡길 때는 "make_image 도구로 만들 것"이라고 지시에 적는다. 만든 그림 파일 이름은 보고에 적는다.`

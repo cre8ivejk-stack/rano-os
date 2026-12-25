@@ -20,13 +20,19 @@ export function clock(sec: number): string {
   return h ? `${h}:${p(m)}:${p(s % 60)}` : `${p(m)}:${p(s % 60)}`;
 }
 
+/** 2026-12-26 → 12/26(토) */
+export function dayLabel(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return `${m}/${d}(${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`;
+}
+
 export interface LinkContext {
   missions: { id: string; name: string }[];
   works: Work[];
   todos: TodoItem[];
 }
 export interface LinkActions {
-  set: (itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }) => void;
+  set: (itemId: string, patch: MeetingItemPatch) => void;
   apply: (itemIds: string[]) => void;
   jump: (sec: number) => void;
   openRoom: (workId: string) => void;
@@ -96,7 +102,25 @@ function itemRow(x: MeetingItem, c: LinkContext, a: LinkActions, busy: boolean):
   title.setAttribute('aria-label', '옮길 때 쓸 이름');
   title.addEventListener('change', () => a.set(x.id, { title: title.value }));
   body.appendChild(title);
-  const sub = el('div', 'meet-muted', [x.owner ? `담당 ${x.owner}` : '', x.due ? `기한 ${x.due}` : ''].filter(Boolean).join(' · '));
+  const sub = el('div', 'meet-muted');
+  if (x.kind === 'todo') {
+    const owner = el('input', 'meet-link-owner');
+    owner.value = x.fix?.owner ?? x.owner ?? '';
+    owner.placeholder = '담당 없음';
+    owner.maxLength = 60;
+    owner.disabled = busy;
+    owner.setAttribute('aria-label', '담당');
+    owner.addEventListener('change', () => a.set(x.id, { owner: owner.value }));
+    const due = el('input', 'meet-link-owner meet-link-due');
+    due.type = 'date';
+    due.value = x.fix?.dueDate ?? x.dueDate ?? '';
+    due.disabled = busy;
+    due.setAttribute('aria-label', '기한');
+    due.addEventListener('change', () => a.set(x.id, { dueDate: due.value }));
+    sub.classList.add('meet-link-facts');
+    sub.append('담당 ', owner, ' 기한 ', due);
+    if (x.due) sub.append(` 회의에서는 “${x.due}”`);
+  }
   if (x.at !== undefined) {
     if (sub.textContent) sub.append(' · ');
     sub.append(button(clock(x.at), 'meet-time', () => a.jump(x.at!)));

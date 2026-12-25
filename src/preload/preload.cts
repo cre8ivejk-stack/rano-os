@@ -1,6 +1,6 @@
 // 화면과 앱 본체 사이의 다리. 샌드박스 preload 라 electron 외 모듈은 불러올 수 없다.
 // 채널 이름은 src/shared/types.ts 의 IPC 와 똑같이 직접 적는다 (바꿀 때는 두 곳 모두).
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type {
   AdminResult,
   ApprovalDecision,
@@ -35,11 +35,14 @@ import type {
   NewAttachment,
   Work,
   Meeting,
+  MeetingBefore,
+  MeetingItemPatch,
+  MeetingPatch,
+  MeetingWord,
   MeetingEvent,
   MeetingSummary,
-  MeetingCarry,
-  MeetingItemTo,
   MeetingShot,
+  Weather,
 } from '../shared/types.js' with { 'resolution-mode': 'import' };
 
 const CH_LOAD_HISTORY = 'rano:load-history';
@@ -499,8 +502,9 @@ const api: RanoApi = {
   todosAdd(missionId: string | null, title: string): Promise<TodoItem[]> {
     return ipcRenderer.invoke(CH_TODOS_ADD, missionId === null ? null : String(missionId), String(title));
   },
-  todosUpdate(id: string, patch: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }): Promise<TodoItem[]> {
-    const clean: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] } = {};
+  todosUpdate(id: string, patch: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[]; due?: string }): Promise<TodoItem[]> {
+    const clean: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[]; due?: string } = {};
+    if (typeof patch.due === 'string') clean.due = patch.due;
     if (Array.isArray(patch.steps)) clean.steps = patch.steps.slice(0, 12).map((x) => String(x));
     if (Array.isArray(patch.doneSteps)) clean.doneSteps = patch.doneSteps.slice(0, 12).map((x) => Number(x));
     if (Array.isArray(patch.undoneSteps)) clean.undoneSteps = patch.undoneSteps.slice(0, 12).map((x) => Number(x));
@@ -524,7 +528,7 @@ const api: RanoApi = {
   meetingCreate(input: { title?: string; attendees?: string }): Promise<Meeting> {
     return ipcRenderer.invoke('meetings:create', { title: String(input?.title ?? ''), attendees: String(input?.attendees ?? '') });
   },
-  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string; minutes?: string; marks?: number[]; split?: boolean; speakerCount?: number; speakerNames?: Record<string, string> }): Promise<Meeting | null> {
+  meetingUpdate(id: string, patch: MeetingPatch): Promise<Meeting | null> {
     const p: typeof patch = {};
     if (typeof patch?.title === 'string') p.title = patch.title;
     if (typeof patch?.attendees === 'string') p.attendees = patch.attendees;
@@ -533,6 +537,11 @@ const api: RanoApi = {
     if (typeof patch?.minutes === 'string') p.minutes = patch.minutes;
     if (Array.isArray(patch?.marks)) p.marks = patch.marks.map(Number);
     if (typeof patch?.split === 'boolean') p.split = patch.split;
+    if (typeof patch?.system === 'boolean') p.system = patch.system;
+    if (typeof patch?.readable === 'boolean') p.readable = patch.readable;
+    if (typeof patch?.template === 'string') p.template = patch.template;
+    if (typeof patch?.prevId === 'string') p.prevId = patch.prevId;
+    if (typeof patch?.startedAt === 'string') p.startedAt = patch.startedAt;
     if (typeof patch?.speakerCount === 'number') p.speakerCount = patch.speakerCount;
     if (patch?.speakerNames && typeof patch.speakerNames === 'object') p.speakerNames = Object.fromEntries(Object.entries(patch.speakerNames).map(([k, v]) => [String(k), String(v)]));
     return ipcRenderer.invoke('meetings:update', String(id), p);
@@ -546,11 +555,14 @@ const api: RanoApi = {
   meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }> {
     return ipcRenderer.invoke('meetings:stop', String(id));
   },
-  meetingMakeMinutes(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }> {
-    return ipcRenderer.invoke('meetings:minutes', String(id));
+  meetingMakeMinutes(id: string, ask?: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }> {
+    return ipcRenderer.invoke('meetings:minutes', String(id), String(ask ?? ''));
   },
-  meetingsSearch(q: string): Promise<{ id: string; snippet: string }[]> {
+  meetingsSearch(q: string): Promise<{ id: string; snippet: string; line?: number }[]> {
     return ipcRenderer.invoke('meetings:search', String(q));
+  },
+  officeWeather(lat: number, lon: number): Promise<Weather | null> {
+    return ipcRenderer.invoke('office:weather', Number(lat), Number(lon));
   },
   meetingShotAdd(id: string, shot: { mime: string; data: string; at: number }): Promise<{ ok: boolean; message?: string; shots?: MeetingShot[] }> {
     return ipcRenderer.invoke('meetings:shot-add', String(id), { mime: String(shot?.mime ?? ''), data: String(shot?.data ?? ''), at: Number(shot?.at) });
@@ -561,19 +573,69 @@ const api: RanoApi = {
   meetingShotSet(id: string, shotId: string, change: 'use' | 'skip' | 'remove'): Promise<MeetingShot[] | null> {
     return ipcRenderer.invoke('meetings:shot-set', String(id), String(shotId), String(change));
   },
-  meetingSetItem(id: string, itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }): Promise<Meeting | null> {
+  meetingSetItem(id: string, itemId: string, patch: MeetingItemPatch): Promise<Meeting | null> {
     const p: typeof patch = {};
     if (typeof patch?.to === 'string') p.to = patch.to;
     if (patch?.missionId === null || typeof patch?.missionId === 'string') p.missionId = patch.missionId;
     if (typeof patch?.workId === 'string') p.workId = patch.workId;
     if (typeof patch?.title === 'string') p.title = patch.title;
+    if (typeof patch?.owner === 'string') p.owner = patch.owner;
+    if (typeof patch?.dueDate === 'string') p.dueDate = patch.dueDate;
     return ipcRenderer.invoke('meetings:item', String(id), String(itemId), p);
   },
   meetingApply(id: string, itemIds: string[]): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }> {
     return ipcRenderer.invoke('meetings:apply', String(id), Array.isArray(itemIds) ? itemIds.map(String) : []);
   },
-  meetingCarry(id: string): Promise<MeetingCarry[]> {
+  meetingCarry(id: string): Promise<MeetingBefore> {
     return ipcRenderer.invoke('meetings:carry', String(id));
+  },
+  meetingRemove(id: string): Promise<{ ok: boolean; message?: string }> {
+    return ipcRenderer.invoke('meetings:remove', String(id));
+  },
+  meetingEditLine(id: string, index: number, before: string, patch: { text?: string; speaker?: number | string | null }): Promise<Meeting | null> {
+    const p: typeof patch = {};
+    if (typeof patch?.text === 'string') p.text = patch.text;
+    if (patch?.speaker === null || typeof patch?.speaker === 'number' || typeof patch?.speaker === 'string') p.speaker = patch.speaker;
+    return ipcRenderer.invoke('meetings:edit-line', String(id), Number(index), String(before), p);
+  },
+  meetingReplace(id: string, from: string, to: string, learn: boolean): Promise<{ count: number; meeting: Meeting | null }> {
+    return ipcRenderer.invoke('meetings:replace', String(id), String(from), String(to), learn === true);
+  },
+  meetingWords(): Promise<MeetingWord[]> {
+    return ipcRenderer.invoke('meetings:words');
+  },
+  meetingSaveWords(words: MeetingWord[]): Promise<MeetingWord[]> {
+    return ipcRenderer.invoke('meetings:words-save', Array.isArray(words) ? words.map((w) => ({ word: String(w?.word ?? ''), hears: Array.isArray(w?.hears) ? w.hears.map(String) : [] })) : []);
+  },
+  meetingSuggest(id: string): Promise<{ from: string; to: string; count: number }[]> {
+    return ipcRenderer.invoke('meetings:suggest', String(id));
+  },
+  meetingUndoMinutes(id: string): Promise<Meeting | null> {
+    return ipcRenderer.invoke('meetings:minutes-undo', String(id));
+  },
+  meetingShare(id: string): Promise<string> {
+    return ipcRenderer.invoke('meetings:share', String(id));
+  },
+  meetingExport(id: string, kind: 'pdf' | 'docx'): Promise<{ ok: boolean; message?: string }> {
+    return ipcRenderer.invoke('meetings:export', String(id), kind === 'docx' ? 'docx' : 'pdf');
+  },
+  meetingImport(id: string, file?: File): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }> {
+    return ipcRenderer.invoke('meetings:import', String(id), file ? webUtils.getPathForFile(file) : '');
+  },
+  meetingResplit(id: string): Promise<{ ok: boolean; message?: string }> {
+    return ipcRenderer.invoke('meetings:resplit', String(id));
+  },
+  meetingAudioKept(id: string): Promise<string | null> {
+    return ipcRenderer.invoke('meetings:audio-kept', String(id));
+  },
+  meetingMic(): Promise<boolean> {
+    return ipcRenderer.invoke('meetings:mic');
+  },
+  meetingWarn(id: string, kind: 'quiet' | 'paused' | 'mic'): Promise<void> {
+    return ipcRenderer.invoke('meetings:warn', String(id), String(kind));
+  },
+  meetingClipboard(): Promise<string | null> {
+    return ipcRenderer.invoke('meetings:clipboard');
   },
   meetingSpeakerTool(): Promise<{ ready: boolean }> {
     return ipcRenderer.invoke('meetings:speaker-tool');

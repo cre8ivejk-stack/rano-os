@@ -3,9 +3,9 @@
 // 회의 중에 본 자료 그림은 meetings/<id>-shots/<그림 id>.png|jpg 에 따로 둔다.
 // 소리 자체는 저장하지 않는다(받아쓰기는 녹음하는 동안 맥 안에서 바로 글로 바뀐다).
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Meeting, MeetingItem, MeetingSegment, MeetingShot, MeetingState, MeetingSummary } from '../../shared/types.js';
+import type { Meeting, MeetingBreak, MeetingItem, MeetingSegment, MeetingShot, MeetingState, MeetingSummary, MeetingTemplate } from '../../shared/types.js';
 import { syncItems, type LinkHints, type LinkTargets } from './links.js';
 
 export type { Meeting, MeetingSegment, MeetingState, MeetingSummary };
@@ -16,6 +16,7 @@ const MAX_MINUTES = 60000;
 export const MAX_SHOTS = 30; // 회의 하나에 넣는 그림 수
 const MAX_SHOT_BYTES = 5 * 1024 * 1024;
 const SHOT_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' };
+const TEMPLATES: MeetingTemplate[] = ['basic', 'regular', 'vendor', 'idea'];
 const NO_TARGETS: LinkTargets = { missions: [], works: [], todos: [] };
 
 /** 회의록을 만들 때 함께 보내는 그림 */
@@ -58,7 +59,7 @@ export class MeetingStore {
     try {
       const m = JSON.parse(readFileSync(f, 'utf-8')) as Meeting;
       if (!m || m.id !== id) return null;
-      if (m.minutes && !m.items) m.items = syncItems([], m.minutes.text, null, NO_TARGETS); // 이 기능 전에 만든 회의록
+      if (m.minutes && !m.items) m.items = syncItems([], m.minutes.text, null, NO_TARGETS, dateOf(m)); // 이 기능 전에 만든 회의록
       return m;
     } catch {
       return null;
@@ -85,7 +86,7 @@ export class MeetingStore {
   }
 
   /** 제목·참석자·녹음 알림 표시·메모·회의록 고치기. 회의록은 초안이 있을 때만 고친다 */
-  update(id: string, patch: { title?: unknown; attendees?: unknown; consent?: unknown; notes?: unknown; minutes?: unknown; marks?: unknown; split?: unknown; speakerCount?: unknown; speakerNames?: unknown }, now = new Date()): Meeting | null {
+  update(id: string, patch: { title?: unknown; attendees?: unknown; consent?: unknown; notes?: unknown; minutes?: unknown; marks?: unknown; split?: unknown; speakerCount?: unknown; speakerNames?: unknown; system?: unknown; readable?: unknown; template?: unknown; prevId?: unknown; startedAt?: unknown }, now = new Date()): Meeting | null {
     const m = this.get(id);
     if (!m) return null;
     if (typeof patch.title === 'string') m.title = clip(patch.title, 120).trim() || m.title;
@@ -94,8 +95,16 @@ export class MeetingStore {
     if (typeof patch.notes === 'string') m.notes = clip(patch.notes, MAX_TEXT);
     if (typeof patch.minutes === 'string' && m.minutes && patch.minutes !== m.minutes.text) {
       m.minutes = { ...m.minutes, text: clip(patch.minutes, MAX_MINUTES), editedAt: now.toISOString() };
-      m.items = syncItems(m.items ?? [], m.minutes.text, null, NO_TARGETS);
+      m.items = syncItems(m.items ?? [], m.minutes.text, null, NO_TARGETS, dateOf(m));
     }
+    if (typeof patch.system === 'boolean' && patch.system !== !!m.system) {
+      m.system = patch.system;
+      m.consent = false; // 온라인 상대까지 알렸는지 다시 확인한다
+    }
+    if (typeof patch.readable === 'boolean') m.readable = patch.readable;
+    if (TEMPLATES.includes(patch.template as MeetingTemplate)) m.template = patch.template as MeetingTemplate;
+    if (typeof patch.prevId === 'string') m.prevId = patch.prevId === 'none' || (ID_RE.test(patch.prevId) && patch.prevId !== m.id) ? patch.prevId : undefined;
+    if (typeof patch.startedAt === 'string' && m.fromFile && Number.isFinite(Date.parse(patch.startedAt))) m.startedAt = new Date(patch.startedAt).toISOString();
     if (Array.isArray(patch.marks)) m.marks = [...new Set(patch.marks.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0).map(round))].sort((a, b) => a - b).slice(0, 300);
     if (typeof patch.split === 'boolean') m.split = patch.split;
     if (typeof patch.speakerCount === 'number') m.speakerCount = Number.isInteger(patch.speakerCount) && patch.speakerCount >= 2 && patch.speakerCount <= 12 ? patch.speakerCount : undefined;
@@ -110,10 +119,99 @@ export class MeetingStore {
   setMinutes(id: string, text: string, lines: number, now = new Date(), hints: LinkHints = { todo: [], decision: [] }, targets: LinkTargets = NO_TARGETS, shots: number[] = []): Meeting | null {
     const m = this.get(id);
     if (!m) return null;
-    m.minutes = { text: clip(text, MAX_MINUTES), createdAt: now.toISOString(), lines, ...(shots.length ? { shots } : {}) };
-    m.items = syncItems(m.items ?? [], m.minutes.text, hints, targets);
+    const { prev: _older, ...prev } = m.minutes ?? { text: '', createdAt: '', lines: 0 };
+    m.minutes = { text: clip(text, MAX_MINUTES), createdAt: now.toISOString(), lines, ...(shots.length ? { shots } : {}), ...(prev.text ? { prev } : {}) };
+    m.items = syncItems(m.items ?? [], m.minutes.text, hints, targets, dateOf(m));
     this.write(m);
     return m;
+  }
+
+  /** 바로 앞 회의록으로 되돌린다. 다시 누르면 새 회의록으로 돌아온다 */
+  undoMinutes(id: string): Meeting | null {
+    const m = this.get(id);
+    if (!m?.minutes?.prev) return m;
+    const { prev, ...now } = m.minutes;
+    m.minutes = { ...prev, prev: now };
+    m.items = syncItems(m.items ?? [], m.minutes.text, null, NO_TARGETS, dateOf(m));
+    this.write(m);
+    return m;
+  }
+
+  /** 받아쓴 한 줄의 글·말한 사람을 고친다. before 가 지금 글과 다르면(그 사이 바뀜) 그대로 둔다 */
+  editLine(id: string, index: number, before: string, patch: { text?: unknown; speaker?: unknown }): Meeting | null {
+    const m = this.get(id);
+    const s = m?.segments[index];
+    if (!m || !s || s.text !== before) return m;
+    const text = typeof patch.text === 'string' ? patch.text.replace(/\s+/g, ' ').trim().slice(0, 4000) : '';
+    if (text && text !== s.text) {
+      s.text = text;
+      s.edited = true;
+    }
+    if (patch.speaker === null) delete s.speaker;
+    else if (typeof patch.speaker === 'number' && Number.isInteger(patch.speaker) && patch.speaker >= 1 && patch.speaker <= 999) s.speaker = patch.speaker;
+    else if (typeof patch.speaker === 'string') {
+      const name = patch.speaker.replace(/\s+/g, ' ').trim().slice(0, 40);
+      const known = Object.entries(m.speakerNames ?? {}).find(([, v]) => v === name)?.[0];
+      const used = [...m.segments.map((x) => x.speaker ?? 0), ...Object.keys(m.speakerNames ?? {}).map(Number)];
+      s.speaker = known ? Number(known) : Math.max(0, ...used) + 1;
+      if (name && !known) m.speakerNames = { ...m.speakerNames, [String(s.speaker)]: name };
+    }
+    this.write(m);
+    return m;
+  }
+
+  /** 이 회의의 받아쓴 글과 회의록에서 같은 말을 모두 바꾼다 */
+  replaceText(id: string, from: string, to: string, now = new Date()): { count: number; meeting: Meeting | null } {
+    const m = this.get(id);
+    const a = from.trim().slice(0, 100);
+    const b = to.trim().slice(0, 100);
+    if (!m || !a || !b || a === b) return { count: 0, meeting: m };
+    let count = 0;
+    const swap = (t: string) => {
+      const parts = t.split(a);
+      count += parts.length - 1;
+      return parts.join(b);
+    };
+    for (const s of m.segments) {
+      const next = swap(s.text);
+      if (next !== s.text) Object.assign(s, { text: next, edited: true });
+    }
+    if (m.minutes) {
+      const next = swap(m.minutes.text);
+      if (next !== m.minutes.text) {
+        m.minutes = { ...m.minutes, text: clip(next, MAX_MINUTES), editedAt: now.toISOString() };
+        m.items = syncItems(m.items ?? [], m.minutes.text, null, NO_TARGETS, dateOf(m));
+      }
+    }
+    if (count) this.write(m);
+    return { count, meeting: m };
+  }
+
+  /** 받아쓰기가 끊긴 곳을 남긴다 */
+  addBreak(id: string, b: MeetingBreak): Meeting | null {
+    const m = this.get(id);
+    if (!m) return null;
+    m.breaks = [...(m.breaks ?? []), { ...b, at: round(b.at) }].slice(-50);
+    this.write(m);
+    return m;
+  }
+
+  /** 녹음 파일로 만든 회의: 파일 이름과 그 파일의 날짜 */
+  setFile(id: string, name: string, at: Date): void {
+    const m = this.get(id);
+    if (!m) return;
+    m.fromFile = name.slice(0, 200);
+    if (!m.segments.length) m.startedAt = at.toISOString();
+    this.write(m);
+  }
+
+  /** 회의를 지운다(받아쓴 글·메모·회의록·그림) */
+  remove(id: string): boolean {
+    const f = this.file(id);
+    if (!f || !existsSync(f)) return false;
+    rmSync(path.join(this.dir, `${id}-shots`), { recursive: true, force: true });
+    rmSync(f, { force: true });
+    return true;
   }
 
   /** 회의에서 나온 일 한 줄을 바꾼다(갈 곳 고르기, 옮긴 표시) */
@@ -190,20 +288,35 @@ export class MeetingStore {
     });
   }
 
-  /** 말한 사람을 나눈 문장으로 바꾼다. from 번째부터 count 개가 그 녹음의 문장이다 */
-  replaceSegments(id: string, from: number, count: number, next: MeetingSegment[]): Meeting | null {
+  /** 말한 사람을 (다시) 나눈 문장으로 바꾼다. lo~hi 초 사이의 문장이 그 녹음의 것이다 */
+  replaceRange(id: string, lo: number, hi: number, next: MeetingSegment[], names?: Record<string, string>): Meeting | null {
     const m = this.get(id);
-    if (!m || m.segments.length < from + count) return m;
-    m.segments.splice(from, count, ...next.map((s) => ({ ...s, start: round(s.start), end: round(s.end) })));
+    if (!m) return null;
+    const from = m.segments.findIndex((s) => inRange(s, lo, hi));
+    if (from >= 0) this.splice(m, from, m.segments.filter((s) => inRange(s, lo, hi)).length, next);
+    if (names) m.speakerNames = names;
     this.write(m);
     return m;
   }
 
-  /** 제목·참석자·메모·회의록·받아쓴 글에서 찾는다. 최근 회의 먼저, 찾은 곳 둘레 글을 함께 */
-  search(query: string): { id: string; snippet: string }[] {
+  private splice(m: Meeting, from: number, count: number, next: MeetingSegment[]): void {
+    m.segments.splice(from, count, ...next.map((s) => ({ ...s, start: round(s.start), end: round(s.end) })));
+  }
+
+  /** 말한 사람을 나눈 문장으로 바꾼다. from 번째부터 count 개가 그 녹음의 문장이다 */
+  replaceSegments(id: string, from: number, count: number, next: MeetingSegment[]): Meeting | null {
+    const m = this.get(id);
+    if (!m || m.segments.length < from + count) return m;
+    this.splice(m, from, count, next);
+    this.write(m);
+    return m;
+  }
+
+  /** 제목·참석자·메모·회의록·받아쓴 글에서 찾는다. 최근 회의 먼저, 찾은 곳 둘레 글과 받아쓴 글의 그 줄을 함께 */
+  search(query: string): { id: string; snippet: string; line?: number }[] {
     const q = query.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 100);
     if (!q) return [];
-    const out: { id: string; snippet: string }[] = [];
+    const out: { id: string; snippet: string; line?: number }[] = [];
     for (const s of this.list()) {
       const m = this.get(s.id);
       if (!m) continue;
@@ -212,7 +325,8 @@ export class MeetingStore {
         const text = part.replace(/\s+/g, ' ');
         const at = text.toLowerCase().indexOf(q);
         if (at < 0) continue;
-        out.push({ id: m.id, snippet: `${at > 20 ? '…' : ''}${text.slice(Math.max(0, at - 20), at + q.length + 40).trim()}` });
+        const line = m.segments.findIndex((x) => x.text.replace(/\s+/g, ' ').toLowerCase().includes(q));
+        out.push({ id: m.id, snippet: `${at > 20 ? '…' : ''}${text.slice(Math.max(0, at - 20), at + q.length + 40).trim()}`, ...(line >= 0 ? { line } : {}) });
         break;
       }
     }
@@ -223,7 +337,12 @@ export class MeetingStore {
     const m = this.get(id);
     if (!m) return null;
     m.state = state;
-    if (state === 'recording' && !m.startedAt) m.startedAt = now.toISOString();
+    if (state === 'recording') {
+      if (!m.startedAt) m.startedAt = now.toISOString();
+      const last = m.breaks?.at(-1);
+      if (m.interrupted && last?.why === 'app' && !last.to) last.to = now.toISOString();
+      delete m.interrupted; // 이어서 녹음하면 끊긴 기록(breaks)만 남긴다
+    }
     if (state === 'ended') m.endedAt = now.toISOString();
     this.write(m);
     return m;
@@ -250,14 +369,30 @@ export class MeetingStore {
       if (s.state !== 'recording') continue;
       const m = this.get(s.id);
       if (!m) continue;
+      let when = now;
+      try {
+        when = statSync(path.join(this.dir, `${m.id}.json`)).mtime; // 마지막으로 저장한 때 = 끊긴 때에 가장 가까운 때
+      } catch {
+        // 모르면 지금
+      }
       m.state = 'ended';
-      m.endedAt = now.toISOString();
+      m.endedAt = when.toISOString();
       m.interrupted = true;
+      m.breaks = [...(m.breaks ?? []), { at: lastEnd(m), from: when.toISOString(), why: 'app' as const }].slice(-50);
       this.write(m);
       n++;
     }
     return n;
   }
+}
+
+function inRange(s: MeetingSegment, lo: number, hi: number): boolean {
+  return s.start >= lo - 0.06 && s.end <= hi + 0.06;
+}
+
+/** 회의한 날("금요일" 같은 기한의 기준) */
+export function dateOf(m: Pick<Meeting, 'startedAt' | 'createdAt'>): Date {
+  return new Date(m.startedAt ?? m.createdAt);
 }
 
 function round(n: number): number {

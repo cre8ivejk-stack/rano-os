@@ -95,7 +95,7 @@ type RanoUiEvent =
   | { kind: 'approvals'; items: ApprovalRequest[] }
   | { kind: 'outputs'; items: TaskOutput[] }
   | { kind: 'viewDoc'; token: string; name: string; text: string; truncated?: boolean }
-  | { kind: 'navigate'; tab: 'chat' | 'board' | 'approvals' | 'outputs' }
+  | { kind: 'navigate'; tab: 'chat' | 'board' | 'approvals' | 'outputs' | 'meetings' }
   | { kind: 'todos'; items: TodoItem[] }
   | { kind: 'works'; items: Work[] }
   | { kind: 'orgProposal'; proposal: MissionProposal; at: string }
@@ -252,6 +252,7 @@ interface WidgetProposal {
 }
 
 type Zone = 'work' | 'personal';
+type Weather = 'clear' | 'cloud' | 'rain' | 'snow'; // 현황판 사무실 창밖에 보일 날씨
 
 /** 처음 켰을 때 안내 */
 /** Claude 계정 연결 상태 */
@@ -311,7 +312,9 @@ interface MissionDoc {
 
 /** 지난 일 찾기 결과 하나 */
 interface SearchHit {
-  kind: 'rano' | 'leader' | 'output' | 'approval';
+  kind: 'rano' | 'leader' | 'output' | 'approval' | 'meeting';
+  meetingId?: string;
+  line?: number;
   missionId?: string;
   missionName?: string;
   who: string;
@@ -658,25 +661,41 @@ interface RanoApi {
   setupSave(input: SetupInput): Promise<{ ok: boolean; message: string; needsRestart: boolean }>;
   todosList(): Promise<TodoItem[]>;
   todosAdd(missionId: string | null, title: string): Promise<TodoItem[]>;
-  todosUpdate(id: string, patch: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }): Promise<TodoItem[]>;
+  todosUpdate(id: string, patch: { title?: string; status?: TodoStatus; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[]; due?: string }): Promise<TodoItem[]>;
   todosMove(id: string, dir: -1 | 1): Promise<TodoItem[]>;
   todosRemove(id: string): Promise<TodoItem[]>;
   // 회의 탭 (0.9.36)
   meetingsList(): Promise<MeetingSummary[]>;
   meetingGet(id: string): Promise<Meeting | null>;
   meetingCreate(input: { title?: string; attendees?: string }): Promise<Meeting>;
-  meetingUpdate(id: string, patch: { title?: string; attendees?: string; consent?: boolean; notes?: string; minutes?: string; marks?: number[]; split?: boolean; speakerCount?: number; speakerNames?: Record<string, string> }): Promise<Meeting | null>;
+  meetingUpdate(id: string, patch: MeetingPatch): Promise<Meeting | null>;
   meetingStart(id: string): Promise<{ ok: boolean; message?: string }>;
   meetingAudio(id: string, pcm: Uint8Array): void;
   meetingStop(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
-  meetingMakeMinutes(id: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
-  meetingsSearch(q: string): Promise<{ id: string; snippet: string }[]>;
+  meetingMakeMinutes(id: string, ask?: string): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
+  meetingsSearch(q: string): Promise<{ id: string; snippet: string; line?: number }[]>;
+  officeWeather(lat: number, lon: number): Promise<Weather | null>; // 사무실 창밖 날씨. 못 알아내면 null
   meetingShotAdd(id: string, shot: { mime: string; data: string; at: number }): Promise<{ ok: boolean; message?: string; shots?: MeetingShot[] }>; // 회의 중 본 자료 그림(data 는 base64)
   meetingShotData(id: string, shotId: string): Promise<string | null>; // data URL
   meetingShotSet(id: string, shotId: string, change: 'use' | 'skip' | 'remove'): Promise<MeetingShot[] | null>;
-  meetingSetItem(id: string, itemId: string, patch: { to?: MeetingItemTo; missionId?: string | null; workId?: string; title?: string }): Promise<Meeting | null>;
+  meetingSetItem(id: string, itemId: string, patch: MeetingItemPatch): Promise<Meeting | null>;
   meetingApply(id: string, itemIds: string[]): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>;
-  meetingCarry(id: string): Promise<MeetingCarry[]>;
+  meetingCarry(id: string): Promise<MeetingBefore>;
+  meetingRemove(id: string): Promise<{ ok: boolean; message?: string }>; // 받아쓴 글·메모·회의록·그림을 함께 지운다
+  meetingEditLine(id: string, index: number, before: string, patch: { text?: string; speaker?: number | string | null }): Promise<Meeting | null>; // speaker 가 글이면 그 이름의 사람(없으면 새로)
+  meetingReplace(id: string, from: string, to: string, learn: boolean): Promise<{ count: number; meeting: Meeting | null }>; // 이 회의에서 모두 바꾸기
+  meetingWords(): Promise<MeetingWord[]>;
+  meetingSaveWords(words: MeetingWord[]): Promise<MeetingWord[]>;
+  meetingSuggest(id: string): Promise<{ from: string; to: string; count: number }[]>; // 용어와 소리가 비슷한 말
+  meetingUndoMinutes(id: string): Promise<Meeting | null>;
+  meetingShare(id: string): Promise<string>; // 남에게 보낼 글(시각·자료 표시를 뺌)
+  meetingExport(id: string, kind: 'pdf' | 'docx'): Promise<{ ok: boolean; message?: string }>;
+  meetingImport(id: string, file?: File): Promise<{ ok: boolean; message?: string; meeting?: Meeting | null }>; // 녹음 파일 받아쓰기. file 이 없으면 고르는 창
+  meetingResplit(id: string): Promise<{ ok: boolean; message?: string }>;
+  meetingAudioKept(id: string): Promise<string | null>; // 말한 사람을 다시 나눌 수 있는 때까지(ISO). 소리가 없으면 null
+  meetingMic(): Promise<boolean>; // 마이크 허락
+  meetingWarn(id: string, kind: 'quiet' | 'paused' | 'mic'): Promise<void>; // 맥 알림(글은 본체가 정한다)
+  meetingClipboard(): Promise<string | null>; // 복사해 둔 그림(png base64)
   meetingSpeakerTool(): Promise<{ ready: boolean }>;
   meetingSpeakerPrepare(): Promise<{ ok: boolean; message?: string }>;
   onMeetingEvent(cb: (e: MeetingEvent) => void): () => void;
@@ -689,6 +708,7 @@ interface MeetingSegment {
   end: number;
   text: string;
   speaker?: number;
+  edited?: boolean; // 사용자가 글을 고친 줄
 }
 /** 회의에서 나온 일 하나가 갈 곳: 나중에 할 일 · 바로 맡기기 · 진행 중 업무 · 기다리는 일 · 미션 결정로그 · 옮기지 않음 */
 type MeetingItemTo = 'later' | 'start' | 'work' | 'hold' | 'memory' | 'skip';
@@ -699,7 +719,9 @@ interface MeetingItem {
   title?: string; // 옮길 때 쓸 이름(사용자가 고쳤을 때)
   at?: number; // 근거가 된 말의 시각(초)
   owner?: string;
-  due?: string;
+  due?: string; // 회의에서 말한 그대로(예: 금요일)
+  dueDate?: string; // due 를 회의 날짜 기준으로 바꾼 날(YYYY-MM-DD). 앱의 제안
+  fix?: { owner?: string; dueDate?: string }; // 사용자가 고친 담당·기한(빈 글이면 없음)
   to: MeetingItemTo;
   missionId: string | null;
   workId?: string;
@@ -714,6 +736,49 @@ interface MeetingCarry {
   meetingId: string;
   meetingTitle: string;
   at: string;
+  due?: string;
+}
+/** 앞 회의: 정한 것과 남은 일 */
+interface MeetingBefore {
+  prev: { id: string; title: string; at: string; decisions: string[] } | null;
+  items: MeetingCarry[]; // todoId 가 빈 글이면 아직 업무로 옮기지 않은 일
+}
+/** 자주 쓰는 이름·용어. hears 는 받아쓰기가 잘못 듣는 꼴 */
+interface MeetingWord {
+  word: string;
+  hears: string[];
+}
+type MeetingTemplate = 'basic' | 'regular' | 'vendor' | 'idea';
+interface MeetingPatch {
+  title?: string;
+  attendees?: string;
+  consent?: boolean;
+  notes?: string;
+  minutes?: string;
+  marks?: number[];
+  split?: boolean;
+  speakerCount?: number;
+  speakerNames?: Record<string, string>;
+  system?: boolean;
+  readable?: boolean;
+  template?: MeetingTemplate;
+  prevId?: string; // 빈 글 = 자동, 'none' = 잇지 않음
+  startedAt?: string; // 녹음 파일로 만든 회의의 날짜
+}
+interface MeetingItemPatch {
+  to?: MeetingItemTo;
+  missionId?: string | null;
+  workId?: string;
+  title?: string;
+  owner?: string;
+  dueDate?: string;
+}
+/** 받아쓰기가 비어 있는 곳 */
+interface MeetingBreak {
+  at: number; // 회의 시각(초)
+  from: string;
+  to?: string;
+  why: 'app' | 'sleep' | 'transcriber';
 }
 interface MeetingShot {
   id: string;
@@ -729,6 +794,7 @@ interface MeetingMinutes {
   editedAt?: string;
   lines: number;
   shots?: number[]; // 초안을 만들 때 함께 읽은 본 자료 번호
+  prev?: { text: string; createdAt: string; editedAt?: string; lines: number; shots?: number[] }; // 바로 앞 회의록(되돌리기)
 }
 interface Meeting {
   id: string;
@@ -749,6 +815,12 @@ interface Meeting {
   speakerCount?: number; // 말한 사람 수(없으면 자동)
   speakerNames?: Record<string, string>; // 사람 번호 → 이름
   shots?: MeetingShot[]; // 회의 중에 본 자료 그림(본 시각 순)
+  breaks?: MeetingBreak[];
+  system?: boolean;
+  readable?: boolean;
+  template?: MeetingTemplate;
+  prevId?: string;
+  fromFile?: string;
 }
 interface MeetingSummary {
   id: string;
@@ -766,6 +838,10 @@ type MeetingEvent =
   | { meetingId: string; kind: 'error'; message: string }
   | { meetingId: string; kind: 'speakers'; state: 'working' | 'done' | 'failed'; message?: string }
   | { meetingId: ''; kind: 'speakerTool'; percent: number }
+  | { meetingId: string; kind: 'trouble'; state: 'retrying' | 'back' } // 받아쓰기가 멈춰 다시 시작하는 중 · 다시 됨
+  | { meetingId: string; kind: 'gap'; minutes: number } // 맥이 잠들어 끊긴 시간
+  | { meetingId: string; kind: 'import'; percent: number }
+  | { meetingId: string; kind: 'hotkey'; key: 'mark' | 'pause' | 'shot' }
   | { meetingId: string; kind: 'ended' };
 
 interface TaskFile {
@@ -788,6 +864,7 @@ interface TodoItem {
   taskId?: string; // 이 할 일로 돌린 마지막 과제(결과물함 카드와 잇는다)
   workId?: string; // 이 할 일이 진행되는 업무 방
   meetingId?: string; // 이 할 일이 나온 회의
+  due?: string; // 기한(YYYY-MM-DD)
   steps?: { title: string; done: boolean }[]; // 마일스톤(단계)
   createdAt: string;
   updatedAt: string;

@@ -22,6 +22,17 @@ function waited(iso: string): string {
 }
 const NO_MISSION = '';
 
+/** 기한 표시: 며칠 남았는지와 급한 정도 */
+function dueLabel(due: string): { text: string; cls: string } {
+  const [y, m, d] = due.split('-').map(Number);
+  const now = new Date();
+  const left = Math.round((new Date(y, m - 1, d).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
+  const day = `${m}/${d}(${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`;
+  if (left < 0) return { text: `${day} 기한 ${-left}일 지남`, cls: 'todo-due todo-due-late' };
+  if (left <= 1) return { text: `${day} ${left ? '내일' : '오늘'}까지`, cls: 'todo-due todo-due-near' };
+  return { text: `${day}까지`, cls: 'todo-due' };
+}
+
 export class TodoView {
   private rano = window.rano;
   private items: TodoItem[] = [];
@@ -461,7 +472,13 @@ export class TodoView {
       this.stepsEditing = this.stepsEditing === x.id ? null : x.id;
       this.render();
     });
-    tools.append(up, down, edit, talk, stepBtn);
+    const due = el('input', 'todo-due-input');
+    due.type = 'date';
+    due.value = x.due ?? '';
+    due.title = '기한. 하루 전과 그날 아침에 맥 알림으로 알려요';
+    due.setAttribute('aria-label', `${x.title} 기한`);
+    due.addEventListener('change', () => void this.act(this.rano.todosUpdate(x.id, { due: due.value })));
+    tools.append(up, down, edit, talk, stepBtn, due);
     if (this.confirmDelete === x.id) {
       const yes = el('button', 'todo-tool todo-del-yes', '정말 지우기');
       yes.type = 'button';
@@ -526,6 +543,10 @@ export class TodoView {
       const sub = el('div', 'todo-sub');
       const w = x.workId ? this.works.get(x.workId) : undefined;
       sub.appendChild(el('span', undefined, [this.missionName(x.missionId), line].filter(Boolean).join(' · ')));
+      if (x.due && x.status !== 'done') {
+        const due = dueLabel(x.due);
+        sub.appendChild(el('span', due.cls, due.text));
+      }
       if (w) {
         const room = el('button', 'todo-link', '업무 방');
         room.type = 'button';

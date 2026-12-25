@@ -298,7 +298,7 @@ export class TelegramBridge {
         this.deps.activity(`휴대폰 텔레그램(${saved.name})과 연결했어요`);
         await this.say('라노 OS 와 연결했어요. 이제 여기서 라노에게 말을 걸 수 있어요. 승인 요청이 오면 여기서도 승인·반려할 수 있어요.');
       } else {
-        await this.call('sendMessage', { chat_id: m.chat.id, text: '라노 OS 맥 앱의 설정 › 휴대폰 연결에 나온 짝 코드 6자리를 보내 주세요.' }).catch(() => undefined);
+        await this.call('sendMessage', { chat_id: m.chat.id, text: '라노 OS 맥 앱의 설정 › 계정과 휴대폰에 나온 짝 코드 6자리를 보내 주세요.' }).catch(() => undefined);
       }
       return;
     }

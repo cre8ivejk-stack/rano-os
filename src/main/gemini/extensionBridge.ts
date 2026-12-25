@@ -188,7 +188,7 @@ export class ExtBridge {
 
 /** 확장이 연결되지 않았을 때 리더·팀원에게 돌려주는 안내 */
 export const EXT_NOT_CONNECTED_MSG =
-  '크롬 확장이 연결되어 있지 않아 그림을 만들지 못했어요. 정규님께 "설정 › 모델 › [크롬 확장 준비]로 평소 크롬에 라노 확장을 설치·연결해 주세요"라고 알려 주세요(크롬이 켜져 있어야 연결돼요).';
+  '크롬 확장이 연결되어 있지 않아 그림을 만들지 못했어요. 정규님께 "설정 › 그림 만들기 › [크롬 확장 준비]로 평소 크롬에 라노 확장을 설치·연결해 주세요"라고 알려 주세요(크롬이 켜져 있어야 연결돼요).';
 
 /** 그림은 평소 크롬의 라노 확장으로만 만든다. 연결이 없으면 다른 방식으로 넘어가지 않고 안내만 돌려준다 */
 export function pickImageMaker(bridge: { status(): { connected: boolean }; make: ImageMaker }): ImageMaker {

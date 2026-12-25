@@ -1,9 +1,9 @@
 // 말한 사람 나누기 (회의 탭 3단계): 맥 안에서 도는 공개 도구(sherpa-onnx)로 목소리를 구분한다. 소리는 이 맥 밖으로 나가지 않는다.
 // 도구와 모델(약 65MB)은 사용자가 [준비하기]를 눌렀을 때 한 번 받아 데이터 폴더 tools/speakers 에 둔다. 받은 파일은 지문(sha256)이 맞을 때만 쓴다.
-// 나누려면 소리가 필요해, 켠 회의만 녹음하는 동안 소리를 임시 파일에 두고 나누기가 끝나면 바로 지운다.
+// 나누려면 소리가 필요해, 켠 회의만 소리를 임시 파일에 둔다. 다시 나눌 수 있게 회의록을 만들 때까지 두고, 늦어도 하루 뒤에는 지운다(12/25 사용자 결정).
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import type { MeetingSegment } from '../../shared/types.js';
 import type { Word } from './transcriber.js';
@@ -175,13 +175,85 @@ export class WavFile {
   }
 }
 
-/** 앱이 꺼져 남은 임시 소리를 지운다 */
-export function clearAudio(dir: string): void {
-  if (!existsSync(dir)) return;
-  for (const n of readdirSync(dir)) if (n.endsWith('.wav')) rmSync(path.join(dir, n), { force: true });
+export type HeardSegment = MeetingSegment & { words: Word[] };
+
+export const KEEP_MS = 24 * 60 * 60_000;
+
+/** 말한 사람을 다시 나눌 수 있게 남겨 둔 녹음 한 번의 소리와 받아쓴 원래 문장 */
+export interface KeptAudio {
+  file: string;
+  offset: number; // 회의 시각으로 이 녹음이 시작한 곳(초)
+  end: number; // 이 녹음의 마지막 문장이 끝난 곳(초)
+  seconds: number;
+  heard: HeardSegment[];
+  until: string;
 }
 
-export type HeardSegment = MeetingSegment & { words: Word[] };
+export class AudioKeep {
+  constructor(private readonly dir: string) {}
+
+  /** 새 녹음의 소리를 적을 파일 */
+  file(id: string): string {
+    return path.join(this.dir, `${id}.${Date.now()}.wav`);
+  }
+
+  save(audio: WavFile, k: Pick<KeptAudio, 'offset' | 'end' | 'heard'>, now = Date.now()): void {
+    writeFileSync(audio.file.replace(/\.wav$/, '.json'), JSON.stringify({ ...k, seconds: audio.seconds, until: new Date(now + KEEP_MS).toISOString() }), { encoding: 'utf-8', mode: 0o600 });
+  }
+
+  list(id: string, now = Date.now()): KeptAudio[] {
+    if (!existsSync(this.dir)) return [];
+    const out: KeptAudio[] = [];
+    for (const n of readdirSync(this.dir)) {
+      if (!n.startsWith(`${id}.`) || !n.endsWith('.wav')) continue;
+      const k = this.read(path.join(this.dir, n));
+      if (k && Date.parse(k.until) > now) out.push(k);
+    }
+    return out.sort((a, b) => a.offset - b.offset);
+  }
+
+  private read(file: string): KeptAudio | null {
+    try {
+      const k = JSON.parse(readFileSync(file.replace(/\.wav$/, '.json'), 'utf-8'));
+      return Array.isArray(k?.heard) && typeof k.until === 'string' ? { ...k, file } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  remove(id: string): void {
+    if (!existsSync(this.dir)) return;
+    for (const n of readdirSync(this.dir)) if (n.startsWith(`${id}.`)) rmSync(path.join(this.dir, n), { force: true });
+  }
+
+  /** 하루가 지났거나, 앱이 갑자기 꺼져 짝이 없는 소리를 지운다. skip 은 지금 녹음하는 파일 */
+  sweep(skip?: string, now = Date.now()): void {
+    if (!existsSync(this.dir)) return;
+    for (const n of readdirSync(this.dir)) {
+      const wav = path.join(this.dir, n.replace(/\.json$/, '.wav'));
+      if (!/\.(wav|json)$/.test(n) || wav === skip) continue;
+      const k = existsSync(wav) ? this.read(wav) : null;
+      if (k && Date.parse(k.until) > now) continue;
+      rmSync(wav, { force: true });
+      rmSync(wav.replace(/\.wav$/, '.json'), { force: true });
+    }
+  }
+}
+
+/** 처음 받아쓴 문장(낱말 시각이 있음)에, 그 뒤 사용자가 고친 글을 살려 합친다 */
+export function mergeHeard(heard: HeardSegment[], now: MeetingSegment[]): HeardSegment[] {
+  const left = new Set(now);
+  const out: HeardSegment[] = [];
+  for (const h of heard) {
+    const pieces = now.filter((s) => left.has(s) && s.start >= h.start - 0.06 && s.end <= h.end + 0.06);
+    if (!pieces.length) continue;
+    for (const p of pieces) left.delete(p);
+    if (pieces.some((p) => p.edited)) for (const { speaker: _s, ...p } of pieces) out.push({ ...p, words: [] });
+    else out.push({ start: h.start, end: h.end, text: h.text, words: h.words });
+  }
+  for (const { speaker: _s, ...p } of left) out.push({ ...p, words: [] });
+  return out.sort((a, b) => a.start - b.start);
+}
 
 function speakerAt(turns: Turn[], start: number, end: number): number | undefined {
   let best: Turn | undefined;

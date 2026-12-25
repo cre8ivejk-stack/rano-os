@@ -1,13 +1,15 @@
 // 현황판의 사무실: 큰 방 하나에 모두 모이고, 미션마다 파티션 한 칸을 쓴다(한 층에 여섯 칸, 넘으면 2층).
-// 일하는 리더와 팀원은 자기 칸에 서고, 쉬는 리더는 가운데 광장을 돌아다니며 혼잣말을 한다. 말풍선 색으로 상태를 나눈다.
+// 일하는 리더는 자기 칸 책상 의자에 앉고 팀원(과 둘째 리더)은 곁에 서며, 쉬는 리더는 커피 바와 소파가 있는 휴식 공간에 모여 앉아 있는다(돌아다니거나 혼잣말하지 않는다). 말풍선 색으로 상태를 나눈다.
 // 승인을 기다리는 과제는 사무실 아래 띠에서 일반 명령·폴더 밖 쓰기만 그 자리에서 승인·반려하고, 커밋·지우기 등은 빨간 표와 [열어서 정하기]로 승인함에서 본다.
 import { canQuickApprove, carefulTag, commandOf, filesOf } from './approvalSafety.js';
 import { el, formatTime, roleLabel } from './dom.js';
-import { BELL_SPOT, BOOTHS, LAMP_SPOT, NODES, PLAN_H, PLAN_W, RANO_SPOT, REST_NODES, SHELF_SPOT, distance, route, type Point } from './floorPlan.js';
+import { BELL_SPOT, BOOTHS, LAMP_SPOT, LOUNGE_PROPS, LOUNGE_RUG, PLAN_H, PLAN_W, RANO_SPOT, SEATS, SHELF_SPOT, distance, route, type Point, type Seat } from './floorPlan.js';
+import { LOOK_EVENT, loadLook, SeasonView, WeatherWatch } from './season.js';
+import { skyOf } from './seasonRules.js';
 import { layoutTags, type Box } from './tagLayout.js';
 
 type ActorState = 'type' | 'review' | 'wait' | 'rest';
-type SayKind = 'ok' | 'warn' | 'work' | 'think';
+type SayKind = 'ok' | 'warn' | 'work';
 interface Say {
   kind: SayKind;
   title: string;
@@ -20,8 +22,8 @@ interface ActorSpec {
   icon?: string; // 팀원: 이름 앞 표시. 방이 좁으면 이름표에 이것만 남는다
   state: ActorState;
   say?: Say;
-  spot?: Point; // 정해진 자리. 없으면 광장을 돌아다닌다
-  home?: Point; // 쉴 때 들를 수 있는 자기 칸
+  spot: Point;
+  seat?: Seat; // 휴식 공간의 자리나 책상 의자면 닿았을 때 앉는다
   missionId?: string;
   selected?: boolean;
   hint: string;
@@ -31,31 +33,23 @@ interface Actor {
   node: HTMLElement;
   tag: HTMLElement;
   at: Point;
-  rest: string | null; // 쉬는 점 이름(자기 칸이면 'home')
+  goal: Point; // 가고 있거나 머무는 자리
   timer: number | null; // 걷는 중이면 다음 걸음 예약
-  think: Say | null;
-  thinkTimer: number | null;
+  bubble: HTMLElement | null; // 말풍선도 이름표처럼 사람들보다 앞에 그린다
+  sayText: string;
 }
 
 const PER_FLOOR = BOOTHS.length;
 const DONE_GLOW_MS = 90_000; // 끝난 뒤 "끝났어요" 말풍선이 머무는 시간
 const CONFETTI_MS = 2600;
-const ROAM_MS = 3200;
 const WALK_MS_PER_PX = 20;
 
 // 캐릭터 그림(assets/office/people.webp, 5칸×2줄): 0 안경 1 단발 2 모자 3 긴 머리 4 곱슬머리 5 고양이 6 토끼 7 곰 8 여우 9 부엉이
+// 앉은 리더 그림(assets/office/lounge.webp 윗줄, desk.webp)은 LEADERS 와 같은 순서다
 const LEADERS = [0, 5, 6, 2, 8, 3];
 const MEMBERS = [1, 7, 3];
 const REVIEWER = 9;
 const RANO = 4;
-
-// 쉬는 리더의 혼잣말(앱에 넣어 둔 문장이라 사용량이 들지 않는다)
-const THOUGHTS = [
-  '풀냄새 맡으러 가요.', '한 바퀴 돌고 올게요!', '커피 한 잔 할까?', '책 좀 골라 볼까?', '꽃향기가 너무 좋아~', '우아하게 걸어 볼까?',
-  '소파가 폭신하네.', '화분에 물 줘야지.', '다음 일은 뭘까?', '기지개 쭉~', '오늘 원두 향 좋다.', '책상 정리나 할까?',
-];
-const DAY_THOUGHTS = ['창밖이 참 좋네~', '햇살이 따뜻해요.'];
-const NIGHT_THOUGHTS = ['밤공기가 좋네요.', '별이 떴어요.', '하암~ 졸려요.'];
 
 function minutesSince(iso: string): number {
   return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
@@ -77,7 +71,6 @@ export class FloorView {
   private visible = false;
   private selected: string | null = null;
   private page = 0; // 보고 있는 층(0 이 1층)
-  private roamTimer: number | null = null;
   private clockTimer: number | null = null;
   private busy = new Set<string>(); // 승인·반려를 보내는 중인 카드
   private prevRunning = new Map<string, Set<string>>(); // 미션 → 지난번에 돌던 과제 id
@@ -90,9 +83,11 @@ export class FloorView {
   private readonly stageEl = el('div', 'fl-stage'); // 화면을 꽉 채우는 틀
   private readonly roomEl = el('div', 'fl-room'); // 틀보다 크게 그려 가장자리가 잘리는 방. 좌표는 이 안에서 잰다
   private readonly fixedEl = el('div', 'fl-fixed'); // 이름판·불빛·창구: 그릴 때마다 새로
-  private readonly tagsEl = el('div', 'fl-tags'); // 이름표는 사람들보다 앞에 모아 그린다(다른 사람 몸에 안 가리게)
+  private readonly tagsEl = el('div', 'fl-tags'); // 이름표·말풍선은 사람들보다 앞에 모아 그린다(다른 사람 몸에 안 가리게)
   private readonly barsEl = el('div', 'fl-bars');
   private tagFrame: number | null = null;
+  private readonly season = new SeasonView(); // 코너 장식·깃발줄·창밖
+  private readonly weather = new WeatherWatch(() => this.render());
 
   /** 미션이 없을 때 "+ 새 미션"을 보일지 */
   showVacant = true;
@@ -106,7 +101,26 @@ export class FloorView {
     root.classList.add('floor');
     const lamp = el('div', 'fl-lamp');
     this.put(lamp, LAMP_SPOT);
-    this.roomEl.append(el('div', 'fl-sky'), lamp, this.fixedEl, this.tagsEl);
+    const rug = el('div', 'fl-rug');
+    this.put(rug, LOUNGE_RUG);
+    const props = LOUNGE_PROPS.map((p) => {
+      const n = el('span', 'fl-prop');
+      n.style.setProperty('--col', String(p.col));
+      n.style.width = `${(p.w / PLAN_W) * 100}%`;
+      n.style.zIndex = String(p.at[1] - 5); // 앉은 사람보다 뒤
+      this.put(n, p.at);
+      return n;
+    });
+    // 의자 앞의 칸막이: 앉은 리더의 손이 칸막이 위로 나오지 않게 방 그림의 그 부분을 앞에 다시 그린다
+    const fronts = BOOTHS.flatMap((b) => {
+      if (!b.front) return [];
+      const n = el('span', 'fl-front');
+      n.style.clipPath = `polygon(${b.front.map(([x, y]) => `${(x / PLAN_W) * 100}% ${(y / PLAN_H) * 100}%`).join(', ')})`;
+      n.style.zIndex = String(b.chair[1] + 1);
+      return [n];
+    });
+    window.addEventListener(LOOK_EVENT, () => this.render());
+    this.roomEl.append(this.season.el, rug, el('div', 'fl-sky'), this.season.glow, lamp, this.fixedEl, ...props, ...fronts, this.tagsEl);
     // Gemini 별 표시: 방 그림의 것은 가장자리에서 잘리므로 덮고, 같은 별을 화면 안쪽 구석에 온전히 보인다
     this.roomEl.prepend(el('div', 'fl-star-cover'), el('div', 'fl-star'));
     this.stageEl.appendChild(this.roomEl);
@@ -170,11 +184,6 @@ export class FloorView {
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    if (visible && !this.still && this.roamTimer === null) this.roamTimer = window.setInterval(() => this.roam(), ROAM_MS);
-    if (!visible && this.roamTimer !== null) {
-      window.clearInterval(this.roamTimer);
-      this.roamTimer = null;
-    }
     // 걸린 시간·창밖은 30초마다 새로
     if (visible && this.clockTimer === null) this.clockTimer = window.setInterval(() => this.render(), 30_000);
     if (!visible && this.clockTimer !== null) {
@@ -190,11 +199,6 @@ export class FloorView {
 
   private pendingOf(missionId: string): ApprovalRequest[] {
     return this.pending.filter((a) => a.missionId === missionId);
-  }
-
-  private sky(): 'day' | 'dusk' | 'night' {
-    const h = new Date().getHours();
-    return h >= 7 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
   }
 
   private async decide(a: ApprovalRequest, decision: 'approve' | 'reject') {
@@ -249,8 +253,19 @@ export class FloorView {
       return { x: foot.x - w / 2, y: foot.y + drop, w, h: a.tag.offsetHeight };
     });
     const faces = list.map(({ foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - tall, w: tall * 0.66, h: tall * 0.6 }));
-    const blocks = [...this.roomEl.querySelectorAll('.fl-say, .fl-plate, .fl-spot')].map(boxOf);
-    layoutTags(tags, blocks, faces, boxOf(this.stageEl)).forEach(([dx, dy], i) => {
+    const bounds = boxOf(this.stageEl);
+    const blocks = [...this.roomEl.querySelectorAll('.fl-plate, .fl-spot')].map(boxOf);
+    // 말풍선 먼저(머리 위), 그다음 이름표(발밑). 서로도, 남의 얼굴도 되도록 가리지 않는다
+    const talk = list.flatMap(({ a, foot }) => (a.bubble ? [{ foot, b: a.bubble, w: a.bubble.offsetWidth, h: a.bubble.offsetHeight }] : []));
+    const says = talk.map(({ foot, w, h }) => ({ x: foot.x - w / 2, y: foot.y - tall * 1.02 - h, w, h }));
+    layoutTags(says, blocks, faces, bounds, true).forEach(([dx, dy], i) => {
+      const { foot, b } = talk[i];
+      b.style.left = `${(foot.x / room.width) * 100}%`;
+      b.style.top = `${(says[i].y / room.height) * 100}%`;
+      b.style.translate = `${dx}px ${dy}px`;
+      blocks.push({ ...says[i], x: says[i].x + dx, y: says[i].y + dy });
+    });
+    layoutTags(tags, blocks, faces, bounds).forEach(([dx, dy], i) => {
       const { a, foot } = list[i];
       a.tag.style.left = `${(foot.x / room.width) * 100}%`;
       a.tag.style.top = `${((foot.y + drop) / room.height) * 100}%`;
@@ -273,7 +288,8 @@ export class FloorView {
     const next = path.shift();
     if (!next) {
       a.timer = null;
-      a.node.classList.remove('fl-walk', 'fl-flip');
+      a.node.classList.remove('fl-walk');
+      this.settle(a);
       window.setTimeout(() => this.tidyTags(), 80); // 마지막 걸음이 다 그려진 자리로
       return;
     }
@@ -286,57 +302,44 @@ export class FloorView {
 
   private goTo(a: Actor, p: Point) {
     this.halt(a);
-    if (distance(a.at, p) < 2) return;
-    if (this.still) this.place(a, p, 0);
-    else {
+    a.goal = p;
+    if (this.still || distance(a.at, p) < 2) {
+      this.place(a, p, 0);
+      this.settle(a);
+    } else {
+      a.node.classList.remove('fl-sit', 'fl-desk');
       void a.node.offsetWidth; // 멈춘 자리에서 다시 걷기 시작하도록
       this.walk(a, route(a.at, p));
     }
   }
 
-  private freeRest(): string {
-    const taken = new Set([...this.actors.values()].map((a) => a.rest));
-    return REST_NODES.find((k) => !taken.has(k)) ?? REST_NODES[0];
-  }
-
-  /** 쉬는 리더 한 명이 옆 자리로 걸어가며 가끔 혼잣말을 한다 */
-  private roam() {
-    const idle = [...this.actors.values()].filter((a) => a.rest && a.timer === null);
-    if (!idle.length) return;
-    const a = idle[Math.floor(Math.random() * idle.length)];
-    // 가까운 빈자리 세 곳이나 자기 칸 가운데 하나로
-    const taken = new Set([...this.actors.values()].map((x) => x.rest));
-    const options = REST_NODES.filter((k) => !taken.has(k)).sort((x, y) => distance(NODES[x], a.at) - distance(NODES[y], a.at)).slice(0, 3);
-    if (a.spec.home && a.rest !== 'home') options.push('home');
-    if (options.length) {
-      a.rest = options[Math.floor(Math.random() * options.length)];
-      this.goTo(a, a.rest === 'home' && a.spec.home ? a.spec.home : NODES[a.rest]);
-    }
-    if (!a.spec.say && Math.random() < 0.6) {
-      const pool = [...THOUGHTS, ...(this.sky() === 'day' ? DAY_THOUGHTS : this.sky() === 'night' ? NIGHT_THOUGHTS : [])];
-      a.think = { kind: 'think', title: pool[Math.floor(Math.random() * pool.length)] };
-      this.drawSay(a);
-      if (a.thinkTimer !== null) window.clearTimeout(a.thinkTimer);
-      a.thinkTimer = window.setTimeout(() => {
-        a.think = null;
-        a.thinkTimer = null;
-        this.drawSay(a);
-      }, 5200);
-    }
+  /** 자리에 닿으면 앉은 그림으로 바꾼다: 휴식 공간은 커피, 책상 의자는 타자 치는 모습 */
+  private settle(a: Actor) {
+    const seat = a.spec.seat;
+    a.node.classList.toggle('fl-sit', !!seat && !seat.desk);
+    a.node.classList.toggle('fl-desk', !!seat?.desk);
+    a.node.classList.toggle('fl-flip', !!seat?.flip);
   }
 
   private drawSay(a: Actor) {
-    const say = a.spec.say ?? a.think;
+    const say = a.spec.say;
     const text = say ? `${say.kind}|${say.title}|${say.sub ?? ''}` : '';
-    if (a.node.dataset.say === text) return;
-    a.node.dataset.say = text;
+    if (a.sayText === text) return;
+    a.sayText = text;
     this.tidyTags();
-    a.node.querySelector('.fl-say')?.remove();
+    a.bubble?.remove();
+    a.bubble = null;
     if (!say) return;
     const b = el('div', `fl-say fl-say-${say.kind}`);
     b.appendChild(el('span', 'fl-say-title', say.title));
     if (say.sub) b.appendChild(el('small', undefined, say.sub));
-    a.node.appendChild(b);
+    const id = a.spec.missionId;
+    if (id) {
+      b.classList.add('fl-tag-link');
+      b.addEventListener('click', () => this.onLeaderClick(id));
+    }
+    a.bubble = b;
+    this.tagsEl.appendChild(b);
   }
 
   private newActor(spec: ActorSpec): Actor {
@@ -345,6 +348,7 @@ export class FloorView {
     const body = el('span', 'fl-person');
     body.style.setProperty('--col', String(spec.sprite % 5));
     body.style.setProperty('--row', String(Math.floor(spec.sprite / 5)));
+    body.style.setProperty('--sit', String(Math.max(0, LEADERS.indexOf(spec.sprite))));
     node.append(el('span', 'fl-shade'), el('span', 'fl-ring'), body);
     const id = spec.missionId;
     if (id) {
@@ -359,13 +363,13 @@ export class FloorView {
         this.onLeaderClick(id);
       });
     }
-    return { spec, node, tag, at: [0, 0], rest: null, timer: null, think: null, thinkTimer: null };
+    return { spec, node, tag, at: spec.spot, goal: spec.spot, timer: null, bubble: null, sayText: '' };
   }
 
   private dropActor(key: string, a: Actor) {
     if (a.timer !== null) window.clearTimeout(a.timer);
-    if (a.thinkTimer !== null) window.clearTimeout(a.thinkTimer);
     a.node.remove();
+    a.bubble?.remove();
     a.tag.remove();
     this.actors.delete(key);
   }
@@ -384,17 +388,11 @@ export class FloorView {
         this.tagsEl.appendChild(a.tag);
       }
       a.spec = spec;
-      if (spec.spot) {
-        const moved = a.rest !== null || distance(a.at, spec.spot) >= 2;
-        a.rest = null;
-        a.think = null;
-        if (isNew) this.place(a, spec.spot, 0);
-        else if (moved) this.goTo(a, spec.spot);
-      } else if (!a.rest) {
-        a.rest = this.freeRest();
-        if (isNew) this.place(a, NODES[a.rest], 0);
-        else this.goTo(a, NODES[a.rest]);
-      }
+      // 가던 길이면 그대로 두고, 갈 곳이 바뀌었을 때만 새로 걷는다
+      if (isNew) {
+        this.place(a, spec.spot, 0);
+        this.settle(a);
+      } else if (distance(a.goal, spec.spot) >= 2) this.goTo(a, spec.spot);
       a.node.dataset.state = spec.state;
       a.node.classList.toggle('fl-sel', !!spec.selected);
       a.tag.classList.toggle('fl-sel', !!spec.selected);
@@ -420,6 +418,7 @@ export class FloorView {
     const selected = s.missionId === this.selected;
     const name = short(s.name, 12);
     const lead = `lead:${s.missionId}`;
+    const seat = SEATS[index % SEATS.length];
 
     if (!running.length) {
       const last = s.currentTask;
@@ -428,13 +427,13 @@ export class FloorView {
       const say: Say | undefined = mine.length
         ? { kind: 'warn', title: '! 승인 대기!' }
         : justDone && last
-          ? { kind: 'ok', title: '✔ 끝났어요!', sub: short(last.title, 24) }
+          ? { kind: 'ok', title: '✔ 끝났어요!' }
           : undefined;
-      return { specs: [{ key: lead, sprite, name: `☕ ${name}`, state: mine.length ? 'wait' : 'rest', say, spot: mine.length ? booth.lead : undefined, home: booth.lead, missionId: s.missionId, selected, hint: `쉬는 중. ${lastText}` }], hidden: 0 };
+      return { specs: [{ key: lead, sprite, name: `☕ ${name}`, state: mine.length ? 'wait' : 'rest', say, ...(mine.length ? { spot: booth.lead } : { spot: seat.at, seat }), missionId: s.missionId, selected, hint: `쉬는 중. ${lastText}` }], hidden: 0 };
     }
 
-    const leaders: ActorSpec[] = [];
-    const members: ActorSpec[] = [];
+    const leaders: Omit<ActorSpec, 'spot'>[] = [];
+    const members: Omit<ActorSpec, 'spot'>[] = [];
     running.forEach((t, i) => {
       const waiting = mine.some((a) => a.taskId === t.id) || (running.length === 1 && mine.length > 0);
       const team = (s.members ?? []).filter((m) => (m.taskId ? m.taskId === t.id : i === 0));
@@ -471,7 +470,9 @@ export class FloorView {
     const free = [...booth.team];
     const specs: ActorSpec[] = [];
     leaders.forEach((x, i) => {
-      const spot = i ? free.pop() : booth.lead;
+      // 의자는 칸마다 하나라 첫 과제의 리더가 앉고, 나머지는 바로 옆에 선다
+      if (!i) specs.push({ ...x, spot: booth.chair, seat: { desk: true, at: booth.chair, flip: index % PER_FLOOR >= 3 } });
+      const spot = i ? free.shift() : undefined;
       if (spot) specs.push({ ...x, spot });
     });
     for (const x of [...members.filter((m) => m.state !== 'rest'), ...(leaders.length > 1 ? [] : members.filter((m) => m.state === 'rest'))]) {
@@ -588,7 +589,15 @@ export class FloorView {
     this.page = Math.min(this.page, pages - 1);
     const first = this.page * PER_FLOOR;
     const here = this.statuses.slice(first, first + PER_FLOOR);
-    this.stageEl.dataset.sky = this.sky();
+    // 모습은 자동이 기본. 설정 창에서 고른 칸만 그 값으로 보인다(날씨를 직접 골랐으면 위치도 묻지 않는다)
+    const look = loadLook();
+    const now = new Date();
+    const sky = look.sky === 'auto' ? skyOf(now) : look.sky;
+    if (look.weather === 'auto') this.weather.check();
+    const weather = look.weather === 'auto' ? this.weather.now : look.weather;
+    this.stageEl.dataset.sky = sky;
+    this.stageEl.dataset.weather = weather ?? '';
+    this.season.draw(now, sky, weather, look);
 
     // 맨 위 숫자(왼쪽 구석)와 오늘 끝난 과제·층 단추(오른쪽 구석). 가운데 이름판을 가리지 않게 나눠 둔다
     const runningAll = this.statuses.reduce((n, s) => n + this.runningOf(s).length, 0);

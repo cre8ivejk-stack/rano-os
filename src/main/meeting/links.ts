@@ -2,7 +2,8 @@
 // 줄의 글은 늘 회의록에서 읽는다. AI 는 "몇 번째 줄은 어디로"라는 제안만 하고, 바로 맡기기는 제안하지 않는다(사용자만 고른다).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Meeting, MeetingItem, MeetingItemTo, TodoItem, TodoStoreApi } from '../../shared/types.js';
+import type { Meeting, MeetingItem, MeetingItemPatch, MeetingItemTo, TodoItem, TodoStoreApi } from '../../shared/types.js';
+import { DAY_RE, dueDateOf } from './due.js';
 
 const TODO_TO: MeetingItemTo[] = ['later', 'start', 'work', 'hold', 'skip'];
 const DECISION_TO: MeetingItemTo[] = ['memory', 'work', 'skip'];
@@ -116,7 +117,7 @@ function choose(kind: 'todo' | 'decision', h: LinkHint | undefined, t: LinkTarge
  * 회의록이 바뀌었을 때 줄 목록을 맞춘다. 이미 반영한 줄은 그대로 두고(다시 옮기지 않게), 사용자가 고른 곳도 이어 간다.
  * hints 가 있으면(새 초안) 아직 반영하지 않은 줄의 갈 곳을 새 제안으로 바꾼다.
  */
-export function syncItems(old: MeetingItem[], minutes: string, hints: LinkHints | null, targets: LinkTargets): MeetingItem[] {
+export function syncItems(old: MeetingItem[], minutes: string, hints: LinkHints | null, targets: LinkTargets, base?: Date): MeetingItem[] {
   const parsed = parseItems(minutes);
   const left = new Set(old);
   const match = new Map<Parsed, MeetingItem>();
@@ -133,18 +134,21 @@ export function syncItems(old: MeetingItem[], minutes: string, hints: LinkHints 
   take((p, o) => p.at !== undefined && p.at === o.at);
   let next = old.reduce((a, x) => Math.max(a, Number(x.id.slice(1)) || 0), 0);
   const out = parsed.map((q): MeetingItem => {
-    const { n, ...p } = q;
+    const { n, ...read } = q;
+    const dueDate = base ? dueDateOf(read.due, base) : undefined;
+    const p = { ...read, ...(dueDate ? { dueDate } : {}) };
     const o = match.get(q);
     if (o?.done) return o;
     const id = o?.id ?? `i${++next}`;
-    if (o && !hints) return { ...p, id, to: o.to, missionId: o.missionId, ...(o.workId ? { workId: o.workId } : {}), ...(o.title && o.text === p.text ? { title: o.title } : {}), ...(o.dup ? { dup: o.dup } : {}) };
-    return { ...p, id, ...choose(p.kind, hints?.[p.kind].find((h) => h.n === n), targets) };
+    const fix = o?.fix ? { fix: o.fix } : {}; // 사용자가 고친 담당·기한은 회의록이 바뀌어도 남긴다
+    if (o && !hints) return { ...p, ...fix, id, to: o.to, missionId: o.missionId, ...(o.workId ? { workId: o.workId } : {}), ...(o.title && o.text === p.text ? { title: o.title } : {}), ...(o.dup ? { dup: o.dup } : {}) };
+    return { ...p, ...fix, id, ...choose(p.kind, hints?.[p.kind].find((h) => h.n === n), targets) };
   });
   return [...out, ...[...left].filter((o) => o.done)];
 }
 
 /** 화면에서 고른 갈 곳을 확인해 넣는다. 맞지 않는 값은 버린다 */
-export function editItem(item: MeetingItem, patch: { to?: unknown; missionId?: unknown; workId?: unknown; title?: unknown }): MeetingItem {
+export function editItem(item: MeetingItem, patch: { [K in keyof MeetingItemPatch]: unknown }): MeetingItem {
   if (item.done) return item;
   const next = { ...item };
   const allowed = item.kind === 'todo' ? TODO_TO : DECISION_TO;
@@ -152,8 +156,15 @@ export function editItem(item: MeetingItem, patch: { to?: unknown; missionId?: u
   if (patch.missionId === null || typeof patch.missionId === 'string') next.missionId = patch.missionId || null;
   if (typeof patch.workId === 'string') next.workId = patch.workId || undefined;
   if (typeof patch.title === 'string') next.title = oneLine(patch.title, 120) || undefined;
+  if (item.kind === 'todo') {
+    if (typeof patch.owner === 'string') next.fix = { ...next.fix, owner: oneLine(patch.owner, 60) };
+    if (typeof patch.dueDate === 'string' && (!patch.dueDate || DAY_RE.test(patch.dueDate))) next.fix = { ...next.fix, dueDate: patch.dueDate };
+  }
   return next;
 }
+
+const ownerOf = (x: MeetingItem) => x.fix?.owner ?? x.owner ?? '';
+const dueOf = (x: MeetingItem) => x.fix?.dueDate ?? x.dueDate ?? '';
 
 export interface ApplyDeps {
   todos: Pick<TodoStoreApi, 'add' | 'update'>;
@@ -194,7 +205,9 @@ export async function applyItems(d: ApplyDeps, m: Meeting, ids: string[], save: 
   const starts: { item: MeetingItem; todoId: string; name: string }[] = [];
   const byWork = new Map<string, MeetingItem[]>();
   const nameOf = (x: MeetingItem) => x.title ?? x.text;
-  const detail = (x: MeetingItem) => [x.owner ? `담당 ${x.owner}` : '', x.due ? `기한 ${x.due}` : ''].filter(Boolean).join(' · ');
+  // 기한을 고쳤으면 그 날짜를, 아니면 말한 그대로와 날짜를 함께 적는다
+  const dueText = (x: MeetingItem) => (x.fix?.dueDate !== undefined ? x.fix.dueDate : [x.due, x.dueDate && x.due ? `(${x.dueDate})` : ''].filter(Boolean).join(' '));
+  const detail = (x: MeetingItem, plain = false) => [ownerOf(x) ? `담당 ${ownerOf(x)}` : '', plain && x.fix?.dueDate === undefined ? (x.due ? `기한 ${x.due}` : '') : dueText(x) ? `기한 ${dueText(x)}` : ''].filter(Boolean).join(' · ');
   const done = (x: MeetingItem, text: string, extra: { todoId?: string; workId?: string } = {}) => save({ ...x, done: { at: now.toISOString(), text, ...extra } });
 
   for (const x of m.items ?? []) {
@@ -217,15 +230,15 @@ export async function applyItems(d: ApplyDeps, m: Meeting, ids: string[], save: 
       if (x.to === 'start' && !mission) throw new Error('맡길 미션을 골라 주세요');
       const t: TodoItem = d.todos.add(x.missionId, nameOf(x), 'user');
       done(x, x.to === 'hold' ? '기다리는 일에 넣었어요' : '나중에 할 일에 넣었어요', { todoId: t.id });
-      d.todos.update(t.id, { meetingId: m.id, note: [detail(x), `${date.slice(5).replace('-', '/')} 「${title}」 회의`].filter(Boolean).join(' · '), ...(x.to === 'hold' ? { status: 'hold' as const } : {}) }, 'app');
+      d.todos.update(t.id, { meetingId: m.id, ...(dueOf(x) ? { due: dueOf(x) } : {}), note: [detail(x, true), `${date.slice(5).replace('-', '/')} 「${title}」 회의`].filter(Boolean).join(' · '), ...(x.to === 'hold' ? { status: 'hold' as const } : {}) }, 'app');
       if (x.to === 'start') starts.push({ item: x, todoId: t.id, name: mission!.name });
     } catch (e) {
       errors.push(`「${oneLine(nameOf(x), 30)}」 ${e instanceof Error ? e.message : '옮기지 못했어요'}`);
     }
   }
 
+  const background = summaryOf(m.minutes?.text ?? '');
   if (starts.length) {
-    const background = summaryOf(m.minutes?.text ?? '');
     const text = [
       `「${title}」(${date}) 회의에서 나온 일이에요. 아래 할 일을 시작해 주세요.`,
       ...starts.map((s) => `- ${nameOf(s.item)} (할 일 id: ${s.todoId}, 미션: ${s.name} = ${s.item.missionId})${detail(s.item) ? ` · ${detail(s.item)}` : ''}`),
@@ -241,7 +254,7 @@ export async function applyItems(d: ApplyDeps, m: Meeting, ids: string[], save: 
   for (const [workId, list] of byWork) {
     const name = d.work(workId)?.name ?? '업무';
     try {
-      await d.tell([`「${title}」(${date}) 회의에서 이 업무에 관해 나온 내용이에요. 이 업무에 반영해 주세요.`, ...list.map((x) => `- ${x.kind === 'decision' ? '정한 것: ' : ''}${nameOf(x)}${detail(x) ? ` (${detail(x)})` : ''}`)].join('\n'), workId);
+      await d.tell([`「${title}」(${date}) 회의에서 이 업무에 관해 나온 내용이에요. 이 업무에 반영해 주세요.`, ...list.map((x) => `- ${x.kind === 'decision' ? '정한 것: ' : ''}${nameOf(x)}${detail(x) ? ` (${detail(x)})` : ''}`), ...(background ? ['', '회의 요약(배경 참고용)', background] : [])].join('\n'), workId);
       for (const x of list) done(x, `「${name}」 업무에 전했어요`, { workId });
     } catch {
       errors.push(`「${name}」 업무에 전하지 못했어요. 잠시 뒤에 다시 눌러 주세요`);

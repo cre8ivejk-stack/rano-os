@@ -2,7 +2,7 @@
 import { el, formatWhen, renderRich } from './dom.js';
 import { button } from './orgCommon.js';
 
-const KIND: Record<SearchHit['kind'], string> = { rano: '라노 대화', leader: '리더 대화', output: '결과물', approval: '승인함' };
+const KIND: Record<SearchHit['kind'], string> = { rano: '라노 대화', leader: '리더 대화', output: '결과물', approval: '승인함', meeting: '회의' };
 
 /** 찾은 낱말을 노랗게 칠한 글 조각 */
 function highlight(text: string, terms: string[]): HTMLElement {
@@ -50,7 +50,7 @@ export class SearchButton {
     input.setAttribute('aria-label', '찾을 낱말');
     const close = button('닫기', 'btn');
     head.append(input, close);
-    const info = el('p', 'org-hint search-info', '라노 대화, 리더 대화, 결과물(보고·검수), 승인함 기록에서 찾아요.');
+    const info = el('p', 'org-hint search-info', '라노 대화, 리더 대화, 결과물(보고·검수), 승인함 기록, 회의에서 찾아요.');
     const list = el('div', 'search-list');
     box.append(head, info, list);
     overlay.appendChild(box);
@@ -75,7 +75,7 @@ export class SearchButton {
       const my = ++seq;
       if (!q) {
         list.replaceChildren();
-        info.textContent = '라노 대화, 리더 대화, 결과물(보고·검수), 승인함 기록에서 찾아요.';
+        info.textContent = '라노 대화, 리더 대화, 결과물(보고·검수), 승인함 기록, 회의에서 찾아요.';
         return;
       }
       info.textContent = '찾는 중이에요…';

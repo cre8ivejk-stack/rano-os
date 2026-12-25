@@ -1,7 +1,10 @@
-// 설정 창: 나에 대해 · 구역 폴더 · 모델(라노·리더) · Claude 계정 · 데이터 폴더. 머리말의 [설정] 버튼으로 연다.
+// 설정 창: 왼쪽 묶음 목록 + 오른쪽 내용(한 번에 한 묶음). 머리말의 [설정] 버튼으로 연다.
+// 묶음 이름을 바꾸면 "설정 › ○○"라고 안내하는 곳(GUIDE.md, ranoPrompt.ts, extensionBridge.ts, telegram.ts)도 함께 고친다.
 import { AccountPanel } from './account.js';
 import { el } from './dom.js';
 import { button, field } from './orgCommon.js';
+import { loadLook, saveLook } from './season.js';
+import { decorOf, LOOKS, parseLook, seasonOf, skyOf, type LookKey } from './seasonRules.js';
 import { updateCheckLine } from './update.js';
 
 const ZONES: Zone[] = ['work', 'personal'];
@@ -40,7 +43,7 @@ export class SettingsButton {
     box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-label', '설정');
     box.appendChild(el('h3', 'org-modal-title', '설정'));
-    const body = el('div', 'org-modal-body settings-body');
+    const body = el('div', 'org-modal-body settings-main');
     body.appendChild(el('p', 'board-note', '불러오는 중이에요…'));
     const actions = el('div', 'org-modal-actions');
     const close = button('닫기', 'btn');
@@ -69,16 +72,49 @@ export class SettingsButton {
       body.replaceChildren(note('설정을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.', false));
       return;
     }
-    body.replaceChildren(this.profileSection(st), this.zoneSection(st), this.modelSection(app));
     const acctSec = el('section', 'settings-sec');
     acctSec.appendChild(el('h4', 'settings-title', 'Claude 계정'));
     const acctHost = el('div');
     acctSec.appendChild(acctHost);
-    body.appendChild(acctSec);
     account = new AccountPanel(acctHost);
     void account.refresh();
-    body.appendChild(this.mobileSection(() => overlay.isConnected));
-    body.appendChild(this.dataSection(st, app));
+    this.drawGroups(body, [
+      ['내 정보', '이름·호칭·설명 수준', [this.profileSection(st)]],
+      ['사무실 꾸미기', '장식·창밖·시간대', [this.officeSection()]],
+      ['AI 모델', '라노와 리더의 모델', [this.modelSection(app)]],
+      ['그림 만들기', 'Gemini·크롬 확장', [this.imageSection(app)]],
+      ['계정과 휴대폰', 'Claude 계정·텔레그램', [acctSec, this.mobileSection(() => overlay.isConnected)]],
+      ['폴더와 버전', '작업 폴더·새 버전·정리', [this.zoneSection(st), this.dataSection(st, app)]],
+    ]);
+  }
+
+  /** 왼쪽 목록과 오른쪽 내용. 다른 묶음은 지우지 않고 숨기기만 해서, 적던 글과 진행 중인 로그인이 그대로 남는다 */
+  private drawGroups(body: HTMLElement, groups: [string, string, HTMLElement[]][]): void {
+    const nav = el('nav', 'settings-nav');
+    nav.setAttribute('aria-label', '설정 묶음');
+    const panes = el('div', 'settings-panes');
+    const items = groups.map(([name, desc, secs]) => {
+      const btn = el('button', 'settings-nav-btn');
+      btn.type = 'button';
+      btn.append(el('strong', undefined, name), el('span', 'org-hint', desc));
+      const pane = el('div', 'settings-pane');
+      pane.append(...secs);
+      btn.addEventListener('click', () => show(btn));
+      nav.appendChild(btn);
+      panes.appendChild(pane);
+      return { btn, pane };
+    });
+    const show = (on: HTMLElement) => {
+      for (const { btn, pane } of items) {
+        btn.classList.toggle('on', btn === on);
+        if (btn === on) btn.setAttribute('aria-current', 'true');
+        else btn.removeAttribute('aria-current');
+        pane.hidden = btn !== on;
+      }
+      panes.scrollTop = 0;
+    };
+    show(items[0].btn);
+    body.replaceChildren(nav, panes);
   }
 
   // ---------- 나에 대해 ----------
@@ -134,6 +170,62 @@ export class SettingsButton {
     return sec;
   }
 
+  // ---------- 현황판 사무실 ----------
+  private officeSection(): HTMLElement {
+    const sec = el('section', 'settings-sec');
+    sec.appendChild(el('h4', 'settings-title', '현황판 사무실'));
+    sec.appendChild(el('p', 'org-hint', '그대로 두면 날짜·시각과 지금 계신 곳의 날씨에 맞춰 저절로 바뀌어요. 직접 고른 칸은 다시 자동으로 돌릴 때까지 그 모습으로 있어요. 고르면 바로 바뀌어요.'));
+    const now = new Date();
+    const autoText: Record<LookKey, string> = {
+      decor: `자동 · 날짜에 맞춰 (지금은 ${LOOKS.decor[decorOf(now) ?? 'none']})`,
+      season: `자동 · 날짜에 맞춰 (지금은 ${LOOKS.season[seasonOf(now)]})`,
+      weather: '자동 · 지금 계신 곳의 날씨',
+      sky: `자동 · 지금 시각에 맞춰 (지금은 ${LOOKS.sky[skyOf(now)]})`,
+    };
+    let look = loadLook();
+    const reset = button('모두 자동으로', 'btn btn-small');
+    const msg = el('span');
+    const selects: [LookKey, HTMLSelectElement][] = [];
+    const show = () => {
+      for (const [key, sel] of selects) sel.value = look[key];
+      reset.disabled = selects.every(([key]) => look[key] === 'auto');
+    };
+    const change = (next: typeof look) => {
+      const ok = saveLook(next);
+      if (ok) look = next;
+      msg.replaceChildren(...(ok ? [] : [note('저장하지 못했어요', false)]));
+      show();
+    };
+    for (const [key, label] of [
+      ['decor', '시즌 장식'],
+      ['season', '창밖 계절'],
+      ['weather', '창밖 날씨'],
+      ['sky', '시간대'],
+    ] as const) {
+      const sel = el('select', 'org-input org-select');
+      for (const [value, text] of [['auto', autoText[key]], ...Object.entries(LOOKS[key])]) {
+        const o = el('option');
+        o.value = value;
+        o.textContent = text;
+        sel.appendChild(o);
+      }
+      sel.id = `settings-office-${key}`;
+      sel.addEventListener('change', () => change(parseLook(JSON.stringify({ ...look, [key]: sel.value }))));
+      selects.push([key, sel]);
+      const box = el('div', 'org-field');
+      const lab = el('label', 'org-label', label);
+      lab.htmlFor = sel.id;
+      box.append(lab, sel);
+      sec.appendChild(box);
+    }
+    reset.addEventListener('click', () => change(parseLook(null)));
+    const row = el('div', 'org-row');
+    row.append(reset, msg);
+    sec.appendChild(row);
+    show();
+    return sec;
+  }
+
   // ---------- 구역 폴더 ----------
   private zoneSection(st: SetupStatus): HTMLElement {
     const sec = el('section', 'settings-sec');
@@ -186,7 +278,7 @@ export class SettingsButton {
   // ---------- 모델 ----------
   private modelSection(app: AppSettings): HTMLElement {
     const sec = el('section', 'settings-sec');
-    sec.appendChild(el('h4', 'settings-title', '모델'));
+    sec.appendChild(el('h4', 'settings-title', '라노와 리더의 모델'));
     sec.appendChild(el('p', 'org-hint', '라노와 리더가 쓰는 모델을 골라요. 저장하면 라노는 다음 말부터, 리더는 새로 시작하는 과제부터 써요(진행 중인 과제는 원래 모델로 끝까지). 앱을 다시 켤 필요는 없어요.'));
     const models = app.models ?? { rano: { kind: 'other', id: '' }, repoLeader: { kind: 'other', id: '' } };
     const pick: Record<'rano' | 'repoLeader', string> = { rano: 'keep', repoLeader: 'keep' };
@@ -240,8 +332,32 @@ export class SettingsButton {
       box.append(lab, sel);
       sec.appendChild(box);
     }
-    // 이미지 만들기 (0.9.29): 리더·팀원이 일하다 그림이 필요하면 여기서 고른 AI 를 알아서 부른다
-    let imagePick: string = models.image === 'gemini' ? 'gemini' : 'off';
+    sec.appendChild(this.saveModelsRow(() => ({ ...pick, image: 'keep' })));
+    sec.appendChild(el('p', 'org-hint', '팀원 모델은 지금처럼 조직 탭의 역할 편집과 팀 구성안 카드에서 골라요.'));
+    return sec;
+  }
+
+  /** 모델과 그림 만들기는 같은 통로로 저장한다. 이 화면에 없는 쪽은 'keep' 으로 보내 그대로 둔다 */
+  private saveModelsRow(choice: () => { rano: string; repoLeader: string; image: string }, okText?: string): HTMLElement {
+    const row = el('div', 'org-row');
+    const save = button('저장', 'btn btn-confirm btn-small');
+    const msg = el('span');
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      const r = await window.rano.settingsSaveModels(choice()).catch(() => ({ ok: false, message: '저장하지 못했어요' }));
+      msg.replaceChildren(note(r.ok && okText ? okText : r.message, r.ok));
+      save.disabled = false;
+    });
+    row.append(save, msg);
+    return row;
+  }
+
+  // ---------- 그림 만들기 ----------
+  // (0.9.29) 리더·팀원이 일하다 그림이 필요하면 여기서 고른 AI 를 알아서 부른다
+  private imageSection(app: AppSettings): HTMLElement {
+    const sec = el('section', 'settings-sec');
+    sec.appendChild(el('h4', 'settings-title', '그림 만들기'));
+    let imagePick: string = app.models?.image === 'gemini' ? 'gemini' : 'off';
     {
       const sel = el('select', 'org-input org-select');
       for (const [value, text] of [
@@ -262,7 +378,8 @@ export class SettingsButton {
       box.append(lab, sel);
       sec.appendChild(box);
     }
-    sec.appendChild(el('p', 'org-hint', '글·코드·문서·조사는 위에서 고른 Claude 가 하고, 일하다 그림이 필요하면 리더·팀원이 알아서 Gemini 로 만들어요. 만든 그림은 그 과제의 시안 폴더에 저장돼 결과물함에서 볼 수 있어요. 승인 카드와 장수 제한 없이 바로 만들어요.'));
+    sec.appendChild(el('p', 'org-hint', '글·코드·문서·조사는 「AI 모델」에서 고른 Claude 가 하고, 일하다 그림이 필요하면 리더·팀원이 알아서 Gemini 로 만들어요. 만든 그림은 그 과제의 시안 폴더에 저장돼 결과물함에서 볼 수 있어요. 승인 카드와 장수 제한 없이 바로 만들어요.'));
+    sec.appendChild(this.saveModelsRow(() => ({ rano: 'keep', repoLeader: 'keep', image: imagePick }), '저장했어요. 새로 시작하는 과제부터 반영돼요'));
 
     // 평소 크롬의 라노 확장 (D안, 2026-12-18): 그림은 이쪽으로만 만든다(예전 라노 전용 크롬 로그인 줄은 없앰)
     {
@@ -298,19 +415,6 @@ export class SettingsButton {
         ),
       );
     }
-
-    const row = el('div', 'org-row');
-    const save = button('저장', 'btn btn-confirm btn-small');
-    const msg = el('span');
-    save.addEventListener('click', async () => {
-      save.disabled = true;
-      const r = await window.rano.settingsSaveModels({ ...pick, image: imagePick }).catch(() => ({ ok: false, message: '저장하지 못했어요' }));
-      msg.replaceChildren(note(r.message, r.ok));
-      save.disabled = false;
-    });
-    row.append(save, msg);
-    sec.appendChild(row);
-    sec.appendChild(el('p', 'org-hint', '팀원 모델은 지금처럼 조직 탭의 역할 편집과 팀 구성안 카드에서 골라요.'));
     return sec;
   }
 

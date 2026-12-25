@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Emit, RanoConfig, TodoItem, TodoStatus, TodoStoreApi } from '../../shared/types.js';
 import { autoCommit } from '../memory/autoCommit.js';
+import { DAY_RE } from '../meeting/due.js';
 
 const STATUSES: TodoStatus[] = ['waiting', 'active', 'review', 'hold', 'done'];
 export const TODO_STATUS_LABEL: Record<TodoStatus, string> = {
@@ -88,7 +89,7 @@ export class TodoStore implements TodoStoreApi {
     return { ...item };
   }
 
-  update(id: string, patch: { title?: string; status?: TodoStatus; queued?: boolean; note?: string; taskId?: string; workId?: string; meetingId?: string; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[] }, by: 'user' | 'rano' | 'app'): TodoItem {
+  update(id: string, patch: { title?: string; status?: TodoStatus; queued?: boolean; note?: string; taskId?: string; workId?: string; meetingId?: string; steps?: string[]; doneSteps?: number[]; undoneSteps?: number[]; due?: string }, by: 'user' | 'rano' | 'app'): TodoItem {
     const item = this.items.find((i) => i.id === id);
     if (!item) throw new Error(`할 일 "${id}" 을(를) 찾지 못했어요`);
     const parts: string[] = [];
@@ -132,6 +133,11 @@ export class TodoStore implements TodoStoreApi {
     mark(patch.undoneSteps, false);
     if (patch.queued !== undefined) item.queued = patch.queued && item.status === 'active';
     if (patch.note !== undefined) item.note = cleanTitle(patch.note) || undefined;
+    if (patch.due !== undefined) {
+      if (patch.due && !DAY_RE.test(patch.due)) throw new Error('기한은 날짜로 골라 주세요');
+      if ((item.due ?? '') !== patch.due) parts.push(patch.due ? `기한 ${patch.due}` : '기한 지움');
+      item.due = patch.due || undefined;
+    }
     if (patch.taskId !== undefined && by === 'app') item.taskId = patch.taskId || undefined; // 결과물 카드와 잇기(앱만)
     if (patch.workId !== undefined && by === 'app') item.workId = patch.workId || undefined; // 업무 방과 잇기(앱만)
     if (patch.meetingId !== undefined && by === 'app') item.meetingId = patch.meetingId || undefined; // 나온 회의와 잇기(앱만)
@@ -178,7 +184,7 @@ export class TodoStore implements TodoStoreApi {
       out.push(`### ${name}${key ? ` (missionId: ${key})` : ''}`);
       for (const x of list) {
         const st = TODO_STATUS_LABEL[x.status] + (x.queued ? '·앞 과제 대기' : '');
-        out.push(`- [${st}] ${x.title} (id: ${x.id}${x.workId ? `, 업무 방 workId: ${x.workId}` : ''})${x.note ? ` — ${x.note}` : ''}`);
+        out.push(`- [${st}] ${x.title} (id: ${x.id}${x.workId ? `, 업무 방 workId: ${x.workId}` : ''}${x.due ? `, 기한 ${x.due}` : ''})${x.note ? ` — ${x.note}` : ''}`);
         if (x.steps?.length) out.push(`    단계: ${x.steps.map((s, i) => `${i + 1}.${s.done ? '✓' : ''}${s.title}`).join(' → ')}`);
       }
     }

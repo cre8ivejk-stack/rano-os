@@ -204,7 +204,7 @@ test('도구 준비: 지문이 다르면 아무것도 남기지 않는다', asyn
   assert.deepEqual(readdirSync(dir), ['speakers']);
 });
 
-test('통로: 녹음이 끝나면 말한 사람을 나누고, 잘되든 안되든 임시 소리를 지우고, 지난 회의에서 남은 일을 돌려준다', async () => {
+test('통로: 녹음이 끝나면 말한 사람을 나누고, 소리는 회의록을 만들 때까지만 두고, 지난 회의에서 남은 일을 돌려준다', async () => {
   const dir = fresh();
   mkdirSync(dir, { recursive: true });
   const fake = path.join(dir, 'fake.mjs');
@@ -225,7 +225,7 @@ test('통로: 녹음이 끝나면 말한 사람을 나누고, 잘되든 안되�
     helper: { command: process.execPath, args: [fake] },
     helperReady: () => true,
     askMic: async () => true,
-    makeMinutes: async () => ({ ok: false, message: '' }),
+    makeMinutes: async () => ({ ok: true, text: TEXT }),
     send: (e) => events.push(e),
     links: { targets: () => TARGETS, todos: () => todos, apply: {} as never },
     speakers: {
@@ -255,18 +255,23 @@ test('통로: 녹음이 끝나면 말한 사람을 나누고, 잘되든 안되�
   await record();
   assert.equal(size, 3244);
   assert.deepEqual(store.get(m.id)!.segments.map((s) => [s.text, s.speaker]), [['가요', 1], ['와요', 2]]);
-  assert.deepEqual(readdirSync(audioDir), []);
+  assert.equal(readdirSync(audioDir).filter((x) => x.endsWith('.wav')).length, 1); // 다시 나눌 수 있게 남겨 둔다
   await record(); // 이어서 녹음하면 번호가 이어진다(다시 합치려면 같은 이름을 적는다)
   assert.deepEqual(store.get(m.id)!.segments.map((s) => s.speaker), [1, 2, 3, 4]);
   bad = true;
   await record();
   assert.equal((events.at(-1) as { state?: string }).state, 'failed');
   assert.equal(store.get(m.id)!.segments.at(-1)!.text, '가요 와요');
-  assert.deepEqual(readdirSync(audioDir), []);
+  assert.ok(await call(MEETING_CH.audioKept, m.id));
+  assert.equal((await call(MEETING_CH.minutes, m.id)).ok, true);
+  assert.deepEqual(readdirSync(audioDir), []); // 회의록을 만들면 지운다
+  assert.equal(await call(MEETING_CH.audioKept, m.id), null);
 
   const later = store.create({ title: '주간 회의 2' }, new Date(Date.now() + 60_000));
   const base = { missionId: null, createdAt: '', updatedAt: '', meetingId: m.id };
   todos.push({ ...base, id: 'a', title: '남은 일', status: 'waiting' }, { ...base, id: 'b', title: '끝난 일', status: 'done' });
-  assert.deepEqual((await call(MEETING_CH.carry, later.id)).map((x: { title: string }) => x.title), ['남은 일']);
-  assert.deepEqual(await call(MEETING_CH.carry, m.id), []);
+  assert.deepEqual((await call(MEETING_CH.carry, later.id)).items.map((x: { title: string }) => x.title), ['남은 일', '최종 견적 받기', '공지 초안 쓰기', '보수 기간 묻기']); // 아직 업무로 옮기지 않은 일도 보인다
+  assert.deepEqual(await call(MEETING_CH.carry, m.id), { prev: null, items: [] });
+  await call(MEETING_CH.update, later.id, { prevId: 'none' });
+  assert.equal((await call(MEETING_CH.carry, later.id)).prev, null);
 });

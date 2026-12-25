@@ -1,7 +1,7 @@
 // 앱 본체: 창을 띄우고, 화면 ↔ 라노 세션 ↔ 미션 리포 리더 사이를 잇는다.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Notification, powerMonitor, powerSaveBlocker, shell, systemPreferences } from 'electron';
 import { homedir } from 'node:os';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mb, scanTmp } from './admin/tmpCleanup.js';
 import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -61,7 +61,11 @@ import { attachmentDataUrl, attachmentFile, isImage, saveAttachments } from './e
 import { buildStatusNote } from './engine/ranoStatus.js';
 import { describeTerminalSessions, listTerminalSessions, type TerminalSession } from './mission/terminalSessions.js';
 import { MeetingStore } from './meeting/meetingStore.js';
-import { MEETING_CH, registerMeetingIpc } from './meeting/meetingIpc.js';
+import { fetchWeather } from './office/weather.js';
+import { AUDIO_EXT, MEETING_CH, registerMeetingIpc, type MeetingControl } from './meeting/meetingIpc.js';
+import { meetingTools } from './meeting/meetingTools.js';
+import { WordStore } from './meeting/words.js';
+import { DueAlerts } from './meeting/due.js';
 import { SpeakerTool } from './meeting/speakers.js';
 import { autoCommit } from './memory/autoCommit.js';
 import { helperPath, LiveTranscriber } from './meeting/transcriber.js';
@@ -79,7 +83,32 @@ let mobile: TelegramBridge | null = null; // 휴대폰(텔레그램) 연결
 let widgets: WidgetStore | null = null; // 맞춤 조각 ① 화면 조각
 let autoTap: ((e: RanoUiEvent) => void) | null = null; // 맞춤 조각 ② 때맞춰 하는 일: 화면으로 가는 일에서 계기를 읽는다
 let autosForQuit: AutomationEngine | null = null;
-let meetingsForQuit: { close: () => void } | null = null; // 회의 탭: 앱을 끌 때 받아쓰기 프로그램을 끈다
+let meetingsForQuit: MeetingControl | null = null; // 회의 탭: 앱을 끌 때 받아쓰기 프로그램을 끈다
+
+// 녹음 중에는 묻지 않고 앱이 꺼지지 않게 한다. 소리를 남기지 않아 놓친 말은 되살릴 수 없다
+let quitAsking = false;
+/** 녹음 중이면 끝내고 저장한 뒤 true, 사용자가 취소하면 false */
+async function finishMeetingFirst(why: string): Promise<boolean> {
+  const now = meetingsForQuit?.live();
+  if (!now) return true;
+  if (quitAsking) return false;
+  quitAsking = true;
+  try {
+    const opts = { type: 'warning' as const, buttons: ['녹음을 끝내고 끄기', '계속 녹음하기'], defaultId: 1, cancelId: 1, message: '지금 회의를 받아쓰고 있어요', detail: `「${now.title}」\n\n${why} 지금까지 받아쓴 글은 저장하고, 그 뒤의 말은 받아쓰지 않아요.` };
+    const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    if (r.response !== 0) return false;
+    await meetingsForQuit?.finish();
+    return true;
+  } finally {
+    quitAsking = false;
+  }
+}
+// 이 처리기가 가장 먼저 등록돼야 한다: 막았으면(defaultPrevented) 아래의 다른 정리는 하지 않는다
+app.on('before-quit', (e) => {
+  if (!meetingsForQuit?.live()) return;
+  e.preventDefault();
+  void finishMeetingFirst('앱을 끄면 녹음도 끝나요.').then((ok) => ok && app.quit());
+});
 /** 이 자료가 바뀌면 화면 조각도 다시 채운다 */
 const WIDGET_FEEDS = new Set(['works', 'todos', 'approvals', 'outputs', 'mission']);
 
@@ -95,6 +124,36 @@ function emit(e: RanoUiEvent) {
     mobile?.onEvent(e);
   } catch {
     // 휴대폰 쪽 실패가 앱을 막지 않게 한다
+  }
+}
+
+/** 맥 알림. 누르면 창을 띄우고 그 탭으로 간다 */
+function macNotify(title: string, body: string, tab: 'approvals' | 'meetings' | 'chat'): void {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  n.on('click', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    emit({ kind: 'navigate', tab });
+  });
+  n.show();
+}
+
+/** 글과 그림만 있는 화면을 PDF 로 찍는다(스크립트는 돌지 않는다) */
+async function htmlToPdf(html: string, dir: string): Promise<Buffer> {
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `print-${randomUUID()}.html`);
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+  try {
+    writeFileSync(file, html, { encoding: 'utf-8', mode: 0o600 });
+    await w.loadFile(file);
+    return await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.7, bottom: 0.7, left: 0.7, right: 0.7 } });
+  } finally {
+    w.destroy();
+    rmSync(file, { force: true });
   }
 }
 
@@ -122,19 +181,7 @@ async function boot() {
         // 무시
       }
     },
-    notify: (title: string, body: string) => {
-      if (!Notification.isSupported()) return;
-      const n = new Notification({ title, body });
-      n.on('click', () => {
-        if (win) {
-          if (win.isMinimized()) win.restore();
-          win.show();
-          win.focus();
-        }
-        emit({ kind: 'navigate', tab: 'approvals' });
-      });
-      n.show();
-    },
+    notify: (title: string, body: string) => macNotify(title, body, 'approvals'),
   });
   const outputs = new OutputsStore({ config, emit });
   const todos = new TodoStore(config, emit);
@@ -348,6 +395,7 @@ async function boot() {
     };
   }
 
+  const meetingStore = new MeetingStore(path.join(config.rootDir, 'meetings'));
   session = new RanoSession({
     config,
     memory,
@@ -390,7 +438,7 @@ async function boot() {
       ]
         .filter(Boolean)
         .join('\n\n'),
-    orgMcp: createOrgMcpServer(org, emit, config, [...widgetTools(widgetStore), ...automationTools(autos), ...ruleTools(rules), ...roleFixTools(roleFixes)]),
+    orgMcp: createOrgMcpServer(org, emit, config, [...widgetTools(widgetStore), ...automationTools(autos), ...ruleTools(rules), ...roleFixTools(roleFixes), ...meetingTools(meetingStore)]),
   });
   const rano = session;
   autos.start(); // 매일 정해진 시각의 일: 30초마다 때가 됐는지 본다(맥이 깨어나면 그날 것을 한 번)
@@ -399,13 +447,14 @@ async function boot() {
   ipcMain.handle(IPC.loadHistory, async () => (await store.load()).messages);
 
   // 회의 탭 (0.9.36): 마이크 소리를 맥 안에서 받아쓴다. 소리는 이 맥 밖으로 보내지 않는다(회의록 초안을 만들 때만 글을 Claude 로 보낸다)
-  const meetingStore = new MeetingStore(path.join(config.rootDir, 'meetings'));
   try {
     meetingStore.closeInterrupted();
   } catch (e) {
     console.error('[meeting] 끊긴 회의 정리 실패:', e);
   }
   const transcribeBin = helperPath(app.getAppPath());
+  let awakeId: number | null = null;
+  const HOTKEYS = { mark: 'Control+Alt+Command+M', pause: 'Control+Alt+Command+P', shot: 'Control+Alt+Command+V' } as const;
   meetingsForQuit = registerMeetingIpc({
     ipc: ipcMain,
     store: meetingStore,
@@ -425,6 +474,9 @@ async function boot() {
         todos: todos.list().filter((t) => t.status !== 'done').map((t) => ({ id: t.id, title: t.title })),
       }),
       todos: () => todos.list(),
+      forget: (meetingId) => {
+        for (const t of todos.list()) if (t.meetingId === meetingId) todos.update(t.id, { meetingId: '' }, 'app');
+      },
       apply: {
         todos,
         mission: (id) => config.missions.find((m) => m.id === id),
@@ -439,7 +491,46 @@ async function boot() {
       },
     },
     speakers: { tool: new SpeakerTool(path.join(config.rootDir, 'tools', 'speakers')), audioDir: path.join(config.runsDir, 'meeting-audio') },
+    words: new WordStore(path.join(config.rootDir, 'meetings', 'words.json')),
+    tmpDir: path.join(config.runsDir, 'meeting-tmp'),
+    notify: (title, body) => macNotify(title, body, 'meetings'),
+    awake: (on) => {
+      if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension'); // 화면은 꺼져도 된다
+      else if (!on && awakeId !== null) {
+        powerSaveBlocker.stop(awakeId);
+        awakeId = null;
+      }
+    },
+    hotkeys: (on, press) => {
+      for (const [key, combo] of Object.entries(HOTKEYS) as [keyof typeof HOTKEYS, string][]) {
+        globalShortcut.unregister(combo);
+        if (on && !globalShortcut.register(combo, () => press(key))) console.error('[meeting] 단축키를 쓸 수 없음:', combo);
+      }
+    },
+    pickAudio: async () => {
+      const r = await dialog.showOpenDialog(win!, { title: '녹음 파일 고르기', buttonLabel: '받아쓰기', properties: ['openFile'], filters: [{ name: '녹음 파일', extensions: AUDIO_EXT }] });
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    pickSave: async (name, kind) => {
+      const r = await dialog.showSaveDialog(win!, { title: '회의록 저장', defaultPath: path.join(app.getPath('downloads'), name), buttonLabel: '저장', filters: [kind === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: '워드', extensions: ['docx'] }] });
+      return r.canceled ? null : (r.filePath ?? null);
+    },
+    pdf: (html) => htmlToPdf(html, path.join(config.runsDir, 'meeting-tmp')),
+    clipboardPng: async () => {
+      const item = (await clipboard.read().catch(() => [])).find((x) => x.types.includes('image/png'));
+      const png = await item?.getType('image/png').catch(() => null);
+      return png ? Buffer.from(await png.arrayBuffer()).toString('base64') : null;
+    },
   });
+  // 맥이 잠들었다 깨면(뚜껑을 닫은 경우 등) 끊긴 시간을 회의에 남기고 알린다
+  let sleptAt: Date | null = null;
+  powerMonitor.on('suspend', () => (sleptAt = new Date()));
+  powerMonitor.on('resume', () => {
+    if (sleptAt) meetingsForQuit?.slept(sleptAt, new Date());
+    sleptAt = null;
+  });
+  // 할 일 기한: 하루 전·그날·지난 뒤 한 번씩 맥 알림(아침 9시부터)
+  new DueAlerts(path.join(config.runsDir, 'due-alerts.json'), () => todos.list(), (title, body) => macNotify(title, body, 'chat')).start();
 
   // 보내기: 내 말을 저장·화면에 띄우면 바로 돌아간다(라노 답은 이벤트로 온다). 라노가 바빠도 보낼 수 있다
   ipcMain.handle(IPC.worksList, async () => works.list());
@@ -661,6 +752,7 @@ async function boot() {
         {
           ...(typeof patch.title === 'string' ? { title: patch.title.slice(0, 500) } : {}),
           ...(STATUS_OK.includes(patch.status) ? { status: patch.status } : {}),
+          ...(typeof patch.due === 'string' ? { due: patch.due } : {}),
           ...(Array.isArray(patch.steps) ? { steps: patch.steps.filter((x: unknown) => typeof x === 'string').slice(0, 12) } : {}),
           ...(Array.isArray(patch.doneSteps) ? { doneSteps: patch.doneSteps.filter((x: unknown) => Number.isInteger(x)) } : {}),
           ...(Array.isArray(patch.undoneSteps) ? { undoneSteps: patch.undoneSteps.filter((x: unknown) => Number.isInteger(x)) } : {}),
@@ -742,7 +834,9 @@ async function boot() {
       // 잘못된 주소는 무시
     }
   });
-  app.on('before-quit', () => auth.cancelLogin());
+  app.on('before-quit', (e) => {
+    if (!e.defaultPrevented) auth.cancelLogin();
+  });
   const setup = createSetup(config, memory);
   ipcMain.handle(IPC.setupStatus, () => setup.status());
   ipcMain.handle(IPC.missionDocs, (_e, id: unknown) => (typeof id === 'string' ? org.missionDocs(id) : []));
@@ -760,7 +854,9 @@ async function boot() {
     },
   });
   mobile.start();
-  app.on('before-quit', () => mobile?.stop());
+  app.on('before-quit', (e) => {
+    if (!e.defaultPrevented) mobile?.stop();
+  });
   ipcMain.handle(IPC.mobileStatus, () => mobile!.status());
   ipcMain.handle(IPC.mobileConnect, (_e, t: unknown) => mobile!.connect(String(t ?? '')));
   ipcMain.handle(IPC.mobileDisconnect, () => mobile!.disconnect());
@@ -871,9 +967,10 @@ async function boot() {
       defaultId: 1,
       cancelId: 1,
       message: `이 맥에서 포장한 ${b.version} 판으로 바꿀까요?`,
-      detail: `새 판: ${tilde(b.path)}\n지금 앱: ${tilde(b.bundle)} (${app.getVersion()})\n\n앱이 꺼졌다가 새 판으로 다시 켜져요. 진행 중인 과제는 멈추고, 기다리던 승인 카드는 사라져요. 내 데이터는 그대로예요.\n지금 앱은 데이터 폴더의 runs/app-backups 에 한 벌 남겨 둬요(새 판이 켜지지 않으면 그것을 응용 프로그램 폴더로 옮기면 돼요).`,
+      detail: `새 판: ${tilde(b.path)}\n지금 앱: ${tilde(b.bundle)} (${app.getVersion()})\n\n앱이 꺼졌다가 새 판으로 다시 켜져요. ${meetingsForQuit?.live() ? `지금 녹음 중인 「${meetingsForQuit.live()!.title}」 회의는 여기까지 저장하고 끝내요. ` : ''}진행 중인 과제는 멈추고, 기다리던 승인 카드는 사라져요. 내 데이터는 그대로예요.\n지금 앱은 데이터 폴더의 runs/app-backups 에 한 벌 남겨 둬요(새 판이 켜지지 않으면 그것을 응용 프로그램 폴더로 옮기면 돼요).`,
     });
     if (r.response !== 0) return { ok: false, message: '취소했어요' };
+    await meetingsForQuit?.finish();
     try {
       // 예전 앱은 데이터 폴더에 한 벌만 남긴다(새 판이 안 켜질 때 되돌리는 용도). 자리를 못 만들면 남기지 않고 바꾼다
       let keep = '';
@@ -908,7 +1005,9 @@ async function boot() {
   const extBridge = new ExtBridge(extPathsFrom(extPaths).sock);
   extBridge.start().catch(() => undefined);
   if (extensionPrepared(extPaths)) void prepareExtension(extPaths); // 새 판의 중계 프로그램으로 맞추기
-  app.on('before-quit', () => void extBridge.stop());
+  app.on('before-quit', (e) => {
+    if (!e.defaultPrevented) void extBridge.stop();
+  });
   setImageMaker(pickImageMaker(extBridge));
   ipcMain.handle(IPC.geminiExtStatus, () => ({ ...extBridge.status(), prepared: extensionPrepared(extPaths), folder: extPathsFrom(extPaths).extDir }));
   ipcMain.handle(IPC.geminiExtSetup, async () => {
@@ -963,6 +1062,7 @@ async function boot() {
       return { ok: false, message: '설정을 저장하지 못했어요. 잠시 뒤 다시 해 주세요', needsRestart: false };
     }
   });
+  ipcMain.handle('office:weather', (_e, lat: unknown, lon: unknown) => fetchWeather(lat, lon));
   ipcMain.handle(IPC.appSettings, () => {
     const raw = (config.raw ?? {}) as { roleLabels?: unknown };
     const roleLabels: Record<string, string> = {};
@@ -971,7 +1071,8 @@ async function boot() {
     const model = (id: string) => ({ kind: modelKindOf(id), id });
     return { roleLabels, zones: zoneText(config), version: app.getVersion(), models: { rano: model(config.models.rano), repoLeader: model(config.models.repoLeader), image: imageAIFrom(config.raw), versions: MODEL_VERSIONS.map((v) => ({ ...v })) } };
   });
-  ipcMain.handle(IPC.orgRestart, () => {
+  ipcMain.handle(IPC.orgRestart, async () => {
+    if (!(await finishMeetingFirst('앱을 다시 시작하면 녹음도 끝나요.'))) return;
     // 기다리던 과제는 대기열 기록으로 다음 실행 때 이어 간다 (before-quit 에서 정리)
     app.relaunch();
     app.quit();
@@ -1020,6 +1121,16 @@ async function boot() {
       nodeIntegration: false,
     },
   });
+  // 온라인 회의: 이 앱 화면이 부탁할 때만 컴퓨터에서 나는 소리를 준다(화면 그림은 이 창의 것이라 쓰지 않고 버린다)
+  win.webContents.session.setDisplayMediaRequestHandler((req, done) => {
+    if (win && req.frame && req.frame === win.webContents.mainFrame && req.audioRequested) done({ video: req.frame, audio: 'loopback' });
+    else done(null);
+  });
+  win.on('close', (e) => {
+    if (!meetingsForQuit?.live()) return;
+    e.preventDefault();
+    void finishMeetingFirst('창을 닫으면 앱이 꺼지고 녹음도 끝나요.').then((ok) => ok && app.quit());
+  });
   win.on('closed', () => (win = null));
   await win.loadFile(path.join(here, '..', 'renderer', 'index.html'));
 
@@ -1044,7 +1155,8 @@ async function boot() {
 
 app.whenReady().then(boot);
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
+  if (e.defaultPrevented) return; // 녹음 중이라 멈춤
   autosForQuit?.stop();
   meetingsForQuit?.close();
   dispatcherForQuit?.shutdown();

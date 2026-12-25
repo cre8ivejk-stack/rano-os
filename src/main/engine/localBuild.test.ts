@@ -1,12 +1,15 @@
 // 이 맥에서 포장한 새 판 찾기 시험 (0.9.11). 실행: npm test
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { findLocalBuild, readBundleInfo, runningBundle, SWAP_SCRIPT } from './localBuild.js';
 
-const ROOT = mkdtempSync(path.join(tmpdir(), 'rano-local-'));
+// 가짜 '라노 OS.app' 이 맥 앱 검색에 나오지 않게 .noindex 폴더에 만들고, 끝나면 지운다
+const TMP = mkdtempSync(path.join(tmpdir(), 'rano-local-'));
+const ROOT = path.join(TMP, 'apps.noindex');
+after(() => rmSync(TMP, { recursive: true, force: true }));
 function mkApp(dir: string, id: string, version: string, builtSec: number): string {
   const app = path.join(dir, '라노 OS.app');
   mkdirSync(path.join(app, 'Contents', 'Resources'), { recursive: true });

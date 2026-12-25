@@ -55,7 +55,7 @@ const tabViews: Record<TabName, HTMLElement> = {
   meetings: mustGet('view-meetings'),
   org: mustGet('view-org'),
 };
-const meetings = new MeetingsView(tabViews.meetings, mustGet('meet-dot'));
+const meetings = new MeetingsView(tabViews.meetings, mustGet('meet-dot'), mustGet('meet-float'));
 const approvalsBadge = mustGet<HTMLSpanElement>('approvals-badge');
 const boardDot = mustGet<HTMLSpanElement>('board-dot');
 const brandSub = mustGet<HTMLParagraphElement>('brand-sub');
@@ -71,6 +71,7 @@ function showTab(name: TabName): void {
     tabViews[key].hidden = !active;
   }
   board.setTabVisible(name === 'board');
+  meetings.setTabVisible(name === 'meetings');
   if (name === 'outputs') outputs.markSeen();
   if (name === 'chat') {
     chat.scrollToBottom();
@@ -365,6 +366,7 @@ meetings.onOpenRoom = (id) => {
   rooms.open(id);
 };
 meetings.onOpenTodos = () => showTab('chat');
+meetings.onShow = () => showTab('meetings');
 chat.workOf = (msgId) => rooms.ofMsg(msgId);
 chat.onOpenRoom = chatNow.onOpenRoom = (id) => rooms.open(id);
 chatNow.workOf = (taskId) => rooms.ofTask(taskId);
@@ -623,6 +625,10 @@ async function start(): Promise<void> {
         showTab('board');
         void board.open(h.missionId);
       } else if (h.kind === 'output') showTab('outputs');
+      else if (h.kind === 'meeting' && h.meetingId) {
+        showTab('meetings');
+        void meetings.openMeeting(h.meetingId, h.line);
+      }
       else showTab('approvals');
     };
     new SettingsButton(right);

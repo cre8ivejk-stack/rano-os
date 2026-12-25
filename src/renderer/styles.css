@@ -909,8 +909,20 @@ button.approvals:hover { background: #efeeea; }
 /* 설정 */
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
 .topbar-right .acct-btn { margin-left: 0; }
-.settings-modal { width: min(680px, calc(100vw - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
-.settings-body { overflow: auto; display: flex; flex-direction: column; gap: 18px; padding-right: 4px; }
+/* 묶음을 옮겨도 창 크기가 변하지 않게 높이를 정해 둔다 */
+.settings-modal { width: min(860px, calc(100vw - 48px)); height: min(660px, calc(100vh - 48px)); max-height: none; display: flex; flex-direction: column; }
+.settings-main { flex: 1; min-height: 0; flex-direction: row; gap: 20px; }
+.settings-nav { width: 200px; flex: none; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 12px; border-right: 1px solid var(--line); }
+.settings-nav-btn { font: inherit; font-size: 14px; color: inherit; text-align: left; border: 0; background: none; border-radius: 10px; padding: 8px 12px; cursor: pointer; display: flex; flex-direction: column; }
+.settings-nav-btn:hover { background: var(--bg); }
+.settings-nav-btn.on { background: var(--accent-soft); color: var(--accent); }
+.settings-panes { flex: 1; min-width: 0; overflow-y: auto; padding-right: 6px; }
+.settings-pane { display: flex; flex-direction: column; gap: 18px; }
+@media (max-width: 720px) {
+  .settings-main { gap: 12px; }
+  .settings-nav { width: 124px; padding-right: 8px; }
+  .settings-nav-btn .org-hint { display: none; }
+}
 .settings-sec { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #ecece6; padding-top: 14px; }
 .settings-sec:first-child { border-top: 0; padding-top: 0; }
 .settings-title { margin: 0; font-size: 16px; }
@@ -1234,7 +1246,8 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-side { position: absolute; right: 0; top: -40px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .room-mode .fl-sum button, .room-mode .fl-sum .fl-chip { pointer-events: auto; }
 .room-mode .fl-bars { flex: none; max-height: 40%; overflow-y: auto; padding: 8px 12px; }
-.fl-stage { position: relative; flex: 1 0 320px; overflow: hidden; background: #2a1f1a; container-type: size; }
+/* isolation: 방 안의 z-index(캐릭터 y 좌표, 이름표 800)가 설정 창 같은 덮개(50) 위로 올라오지 않게 가둔다 */
+.fl-stage { position: relative; isolation: isolate; flex: 1 0 320px; overflow: hidden; background: #2a1f1a; container-type: size; }
 /* 방 크기를 길이로 정해 두어야 안쪽 별이 같은 값을 물려받는다 */
 @property --rw { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @property --star-x { syntax: "<length>"; inherits: true; initial-value: 0px; }
@@ -1249,10 +1262,24 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-star-cover { left: calc(var(--u) * 1196); top: calc(var(--u) * 608); background-position: calc(var(--u) * -1196) calc(var(--u) * -680); }
 .fl-star { left: calc(var(--star-x) - var(--u) * 56); top: calc(var(--star-y) - var(--u) * 56); }
 .fl-sky { inset: -100vmax; pointer-events: none; mix-blend-mode: multiply; opacity: 0; transition: opacity 1.5s; }
+.fl-stage[data-sky="day"]:is([data-weather="cloud"], [data-weather="rain"], [data-weather="snow"]) .fl-sky { background: #8d97a8; opacity: 0.3; }
 .fl-stage[data-sky="dusk"] .fl-sky { background: #ffb27a; opacity: 0.45; }
 .fl-stage[data-sky="night"] .fl-sky { background: #3a4180; opacity: 0.62; }
 .fl-lamp { width: 34%; aspect-ratio: 2 / 1; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 196, 96, 0.55), transparent); mix-blend-mode: screen; opacity: 0; pointer-events: none; transition: opacity 1.5s; }
 .fl-stage[data-sky="night"] .fl-lamp { opacity: 1; }
+/* 코너 장식·깃발줄·창밖 풍경(season.ts). 비와 눈은 창문 안에서만 내린다 */
+.fl-season { inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fl-season-glow { width: 13%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 196, 96, 0.6), transparent); mix-blend-mode: screen; opacity: 0; pointer-events: none; transition: opacity 1.5s; }
+.fl-stage[data-sky="night"] .fl-season-glow { opacity: 1; }
+.fl-rain { animation: fl-rain 1s linear infinite; }
+.fl-snow { animation: fl-snow 8s linear infinite; }
+@keyframes fl-rain { from { transform: translate(5px, -24px); } to { transform: translate(-5px, 24px); } }
+@keyframes fl-snow { 0% { transform: translateY(-16px); opacity: 0; } 15%, 85% { opacity: 1; } 50% { transform: translateX(3px); } 100% { transform: translateY(16px); opacity: 0; } }
+/* 의자 앞 칸막이: .fl-sky 보다 앞에 있으므로 같은 색을 직접 곱한다(색 = 1 - 진하기 + 진하기 × .fl-sky 색) */
+.fl-front { --tint: #fff; inset: 0; background: linear-gradient(var(--tint), var(--tint)), url("../../assets/office/office.webp") 0 0 / 100% 100%; background-blend-mode: multiply; pointer-events: none; }
+.fl-stage[data-sky="day"]:is([data-weather="cloud"], [data-weather="rain"], [data-weather="snow"]) .fl-front { --tint: #dde0e5; }
+.fl-stage[data-sky="dusk"] .fl-front { --tint: #ffdcc3; }
+.fl-stage[data-sky="night"] .fl-front { --tint: #8589b0; }
 .fl-glow { width: 15%; aspect-ratio: 2 / 1; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, var(--c), transparent); opacity: 0.55; pointer-events: none; }
 .fl-plate { transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 6px; max-width: 15cqw; padding: 1px 9px; border: 2px solid #5a3a1e; border-top: 6px solid var(--c, #a59a86); border-radius: 5px; background: #fbf3df; color: #3a2c26; font: inherit; font-size: clamp(10px, 1.05cqw, 14px); white-space: nowrap; cursor: pointer; }
 .fl-plate b { overflow: hidden; text-overflow: ellipsis; }
@@ -1274,24 +1301,31 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-actor.fl-sel .fl-ring, .fl-actor:focus-visible .fl-ring { display: block; }
 .fl-person { left: calc(var(--w) / -2); bottom: -0.2cqw; width: var(--w); aspect-ratio: 240 / 314; background: url("../../assets/office/people.webp") calc(var(--col) * 25%) calc(var(--row) * 100%) / 500% 200%; transform-origin: 50% 100%; }
 .fl-flip .fl-person { scale: -1 1; }
+/* 휴식 공간: 앉아서 커피를 든 리더와 가구(lounge.webp, 6칸×2줄) */
+.fl-sit .fl-person { --w: 4.4cqw; background: url("../../assets/office/lounge.webp") calc(var(--sit) * 20%) 0 / 600% 200%; }
+.fl-sit .fl-shade { display: none; }
+/* 자기 칸 의자에 앉아 타자 치는 리더(desk.webp, 의자까지 그려 있음) */
+.fl-desk .fl-person { --w: 5.25cqw; background: url("../../assets/office/desk.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
+.fl-prop { aspect-ratio: 240 / 314; transform: translate(-50%, -100%); background: url("../../assets/office/lounge.webp") calc(var(--col) * 20%) 100% / 600% 200%; pointer-events: none; }
+.fl-rug { width: 15.5%; aspect-ratio: 2.1 / 1; transform: translate(-50%, -50%); border-radius: 50%; border: 0.22cqw solid #6e3b2a; background: radial-gradient(closest-side, #c98d62 0 58%, #f0dcb4 59% 64%, #a9573d 65% 86%, #f0dcb4 87% 91%, #a9573d 92%); opacity: 0.85; pointer-events: none; }
 .fl-actor[data-state="type"] .fl-person { animation: fl-type 0.8s steps(2) infinite; }
 .fl-actor[data-state="review"] .fl-person { animation: fl-look 2.6s ease-in-out infinite; }
 .fl-actor[data-state="rest"] .fl-person { animation: fl-breath 3.4s ease-in-out infinite; }
 .fl-actor[data-state="wait"] .fl-person { animation: fl-hop 0.9s ease-in-out infinite; }
+.fl-actor.fl-desk .fl-person { animation: fl-breath 2.6s ease-in-out infinite; }
 .fl-actor.fl-walk .fl-person { animation: fl-walk 0.44s ease-in-out infinite; }
-/* 이름표: 자리는 floor.ts placeTags 가 겹치지 않게 정한다. 누르는 것은 이름표만 받는다 */
+/* 이름표·말풍선: 자리는 floor.ts placeTags 가 겹치지 않게 정한다. 누르는 것은 이름표와 리더 말풍선만 받는다 */
 .fl-tags { inset: 0; z-index: 800; pointer-events: none; }
 .fl-tags > * { position: absolute; }
 .fl-tag { transform: translateX(-50%); transition: translate 0.08s; pointer-events: auto; padding: 1px 7px; border-radius: 6px; background: rgba(34, 24, 20, 0.92); color: #fff; font-size: clamp(9.5px, 0.95cqw, 13px); font-weight: 600; white-space: nowrap; }
-.fl-tag-link { cursor: pointer; }
+.fl-tag-link { cursor: pointer; pointer-events: auto; }
 .fl-tag.fl-sel { background: #3f78d0; }
-.fl-say { bottom: calc(var(--w) * 1.33); transform: translateX(-50%); width: max-content; max-width: max(120px, 14cqw); padding: 2px 8px; border: 2px solid #3a2c26; border-radius: 8px; background: #fff; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25); font-size: clamp(10px, 1cqw, 13.5px); font-weight: 600; line-height: 1.35; text-align: center; }
+.fl-say { transform: translateX(-50%); transition: translate 0.08s; width: max-content; max-width: max(120px, 14cqw); padding: 2px 8px; border: 2px solid #3a2c26; border-radius: 8px; background: #fff; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25); font-size: clamp(10px, 1cqw, 13.5px); font-weight: 600; line-height: 1.35; text-align: center; }
 .fl-say-title, .fl-say small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-say small { font-size: 0.9em; font-weight: 500; opacity: 0.8; }
 .fl-say-ok { background: #c9f3d3; border-color: #2f7a4a; color: #1d5a34; }
 .fl-say-warn { background: #ffeb99; border-color: #a8791a; color: #6b4a06; }
 .fl-say-work { background: #e4effd; border-color: #3f6ea8; color: #234a7c; }
-.fl-say-think { background: #ece6fb; border-color: #6f5ba8; color: #45357a; }
 /* 리더 대화를 열어 방이 좁아지면 말풍선은 한 줄만, 팀원 이름표는 표시만(올려 두면 이름이 보인다) */
 @container (max-width: 860px) { .fl-say small, .fl-tag-name { display: none; } }
 .fl-confetti { width: 12%; height: 26%; transform: translate(-50%, -85%); pointer-events: none; overflow: hidden; z-index: 900; }
@@ -1309,7 +1343,7 @@ button.fl-chip:hover { border-color: var(--accent); }
 @keyframes fl-fall { 0% { transform: translateY(0) rotate(0); opacity: 1; } 100% { transform: translateY(190px) rotate(320deg); opacity: 0; } }
 /* 좁은 창에서도 방과 대화 칸이 창 높이를 다 쓴다 */
 @media (max-width: 860px) { .board.office-mode.leader-closed { grid-template-rows: auto; } .board.room-mode, .board.room-mode.leader-closed { grid-template-rows: minmax(0, 1fr); } }
-@media (prefers-reduced-motion: reduce) { .fl-person, .fl-spot.ringing, .fl-confetti i { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .fl-person, .fl-spot.ringing, .fl-confetti i, .fl-rain, .fl-snow { animation: none !important; } }
 
 /* 오른쪽 자세히 칸: 고른 미션의 진행 중 과제·활동 */
 .leader-detail { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
@@ -1658,4 +1692,39 @@ button.work-chip:hover { border-color: var(--wc); }
 .meet-partial:empty { display: none; }
 .meet-notes { min-height: 0; display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--line); padding: 18px 14px 12px; }
 .meet-subhead { margin: 0; font-size: 14px; }
+.meet-band { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--error-soft); color: var(--error); font-size: 13px; font-weight: 600; }
+.meet-band[hidden], .meet-suggest[hidden], .meet-swap[hidden], .meet-float[hidden] { display: none; }
+.meet-break { margin: 6px 0; padding: 4px 10px; border-radius: 6px; background: var(--orange-soft); color: var(--orange); font-size: 12.5px; }
+.meet-rec-paused { background: var(--faint); animation: none; }
+.meet-fix { flex: none; margin-left: auto; align-self: flex-start; border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; opacity: 0; }
+.meet-line:hover .meet-fix, .meet-fix:focus-visible { opacity: 1; }
+.meet-line-edit { flex-wrap: wrap; align-items: center; }
+.meet-line-input { flex: 1 1 260px; min-width: 0; font: inherit; line-height: 1.5; border: 1px solid var(--accent); border-radius: 7px; padding: 4px 8px; resize: vertical; }
+.meet-swap, .meet-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 8px; background: var(--grey-soft); font-size: 13px; }
+.meet-swap-input { font: inherit; width: 120px; border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; background: var(--panel); }
+.meet-chip { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); overflow: hidden; }
+.meet-chip button { border: 0; background: none; font: inherit; font-size: 12.5px; cursor: pointer; padding: 3px 9px; color: var(--accent); }
+.meet-chip button:hover { background: var(--accent-soft); }
+.meet-chip .meet-chip-no { color: var(--muted); padding-left: 4px; }
+.meet-opts { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 5px 10px; font-size: 13px; max-height: 42vh; overflow-y: auto; flex: none; }
+.meet-opts summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.meet-opt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; }
+.meet-opt + .meet-opt { border-top: 1px dashed var(--line); }
+.meet-date { flex: 0 1 190px; }
+.meet-ask { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; background: var(--panel); }
+.meet-words { align-self: center; }
+.meet-words-input { min-height: 240px; }
+.meet-carry-head { display: flex; gap: 8px; align-items: baseline; }
+.meet-carry-head .todo-link { flex: none; }
+.meet-carry summary { cursor: pointer; font-size: 13px; }
+.meet-link-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.meet-link-owner { font: inherit; font-size: 12.5px; width: 84px; border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; background: var(--panel); color: var(--text); }
+.meet-link-due { width: 122px; }
+.meet-float { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 16px; background: var(--error-soft); font-size: 12.5px; min-width: 0; -webkit-app-region: no-drag; }
+.meet-float-band, .meet-float-say { max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meet-float-band { color: var(--error); font-weight: 600; }
+.todo-due { font-size: 12px; color: var(--muted); }
+.todo-due-near { color: var(--orange); font-weight: 600; }
+.todo-due-late { color: var(--error); font-weight: 600; }
+.todo-due-input { font: inherit; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 1px 4px; background: var(--panel); }
 .meet-notes-input { flex: 1; min-height: 160px; resize: none; font: inherit; font-size: 13.5px; line-height: 1.55; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); }

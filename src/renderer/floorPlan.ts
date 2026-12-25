@@ -1,4 +1,4 @@
-// 사무실 배경 그림(assets/office/office.webp, 1344×756)의 자리표: 미션 파티션, 쉬는 곳, 걸어 다니는 길.
+// 사무실 배경 그림(assets/office/office.webp, 1344×756)의 자리표: 미션 파티션, 휴식 공간, 걸어 다니는 길.
 // 좌표는 모두 그림의 픽셀이고, 사람은 발끝 위치다. 배경 그림을 바꾸면 이 파일의 숫자도 함께 맞춘다.
 export type Point = [number, number];
 
@@ -9,47 +9,74 @@ export interface Booth {
   color: string; // 깔개 색 = 미션 색
   plate: Point; // 벽에 거는 이름판
   rug: Point; // 일할 때 은은하게 빛나는 자리
-  lead: Point;
-  team: Point[]; // 팀원은 앞에서부터, 두 번째 리더는 뒤에서부터(리더 앞쪽 자리) 쓴다
+  lead: Point; // 서서 기다리는 자리(쉬는 중에 승인할 것이 남았을 때)
+  chair: Point; // 책상 의자 바퀴의 아래 끝. 일하는 리더가 앉는다
+  front?: Point[]; // 의자보다 앞에 있는 칸막이. 앉은 리더 앞에 다시 그린다
+  team: Point[]; // 팀원은 앞에서부터, 두 번째 리더도 앞에서부터(리더 바로 옆자리) 쓴다
 }
 
 export const BOOTHS: Booth[] = [
-  { color: '#5b8fc9', plate: [264, 265], rug: [300, 442], lead: [322, 452], team: [[262, 466], [218, 482], [352, 496]] },
-  { color: '#e08a3c', plate: [370, 212], rug: [425, 378], lead: [462, 388], team: [[516, 412], [402, 436], [462, 448]] },
-  { color: '#6fae4f', plate: [490, 152], rug: [545, 320], lead: [566, 336], team: [[620, 362], [530, 394], [592, 410]] },
-  { color: '#8e62b8', plate: [858, 150], rug: [800, 312], lead: [790, 334], team: [[740, 362], [694, 344], [812, 396]] },
-  { color: '#c9504f', plate: [980, 210], rug: [920, 378], lead: [910, 396], team: [[856, 412], [806, 432], [942, 438]] },
-  { color: '#3f9f8d', plate: [1080, 260], rug: [1055, 436], lead: [1042, 452], team: [[1092, 478], [1140, 452], [998, 488]] },
+  { color: '#5b8fc9', plate: [264, 265], rug: [300, 442], lead: [322, 452], chair: [297, 445], team: [[346, 474], [246, 482], [296, 504]] },
+  { color: '#e08a3c', plate: [370, 212], rug: [425, 378], lead: [462, 388], chair: [418, 384], front: [[350, 329], [404, 353.5], [404, 434], [350, 457]], team: [[482, 420], [528, 444], [420, 452]] },
+  { color: '#6fae4f', plate: [490, 152], rug: [545, 320], lead: [566, 336], chair: [537, 326], front: [[470, 268], [524, 293.5], [524, 375], [470, 397]], team: [[602, 360], [646, 378], [548, 396]] },
+  { color: '#8e62b8', plate: [858, 150], rug: [800, 312], lead: [790, 334], chair: [814, 323], front: [[827.5, 296], [880, 270], [880, 397], [827.5, 376]], team: [[751, 360], [707, 378], [805, 396]] },
+  { color: '#c9504f', plate: [980, 210], rug: [920, 378], lead: [910, 396], chair: [934, 384], front: [[947, 356], [1000, 330], [1000, 457], [947, 435]], team: [[871, 420], [825, 444], [933, 452]] },
+  { color: '#3f9f8d', plate: [1080, 260], rug: [1055, 436], lead: [1042, 452], chair: [1056, 444], team: [[1007, 474], [1107, 482], [1057, 504]] },
+];
+
+/** 앉는 자리: 발끝(책상이면 의자 바퀴) 위치. SEATS 는 휴식 공간의 것으로, 미션 순서대로 한 자리씩 정해져 있어 쉬는 동안 움직이지 않는다 */
+export interface Seat {
+  node?: string; // 휴식 공간 자리의 길목 이름
+  desk?: boolean; // 자기 칸 책상 의자
+  at: Point;
+  flip: boolean; // 그림은 왼쪽을 본다. true 면 오른쪽을 보고 앉는다
+}
+export const SEATS: (Seat & { node: string })[] = [
+  { node: 'sofaL', at: [604, 655], flip: true },
+  { node: 'sofaR', at: [650, 633], flip: true },
+  { node: 'poufL', at: [608, 527], flip: true },
+  { node: 'poufR', at: [706, 527], flip: false },
+  { node: 'stoolL', at: [506, 592], flip: false },
+  { node: 'stoolR', at: [550, 569], flip: false }, // 옆 의자와 붙어 있어 여섯 번째에만 쓴다
+];
+/** 휴식 공간에 더 놓은 가구(assets/office/lounge.webp 아랫줄). at 은 바닥에 닿는 가운데 */
+export const LOUNGE_RUG: Point = [656, 522];
+export const LOUNGE_PROPS: { col: number; at: Point; w: number }[] = [
+  { col: 0, at: [608, 530], w: 48 },
+  { col: 0, at: [706, 530], w: 48 },
+  { col: 1, at: [657, 532], w: 54 },
 ];
 
 /** 바닥에서 걸어 다닐 수 있는 점 */
 export const NODES: Record<string, Point> = {
-  sofa: [600, 555],
+  sofa: [592, 556],
   barFront: [598, 490],
   barSide: [548, 440],
   tableLeft: [592, 424],
   tableBack: [672, 365],
-  aisle: [668, 275],
   tableRight: [750, 420],
-  tableFront: [672, 512],
+  tableFront: [660, 490],
   plaza: [752, 478],
-  shelf: [806, 478],
   desk: [722, 565],
   door: [712, 640],
-  // 파티션으로 가는 길목(쉴 때는 서 있지 않는다)
+  stools: [574, 590],
+  sofaFront: [672, 658],
+  // 파티션으로 가는 길목
   left: [462, 432],
   farLeft: [345, 474],
   right: [866, 422],
   farRight: [974, 470],
+  ...Object.fromEntries(SEATS.map((s) => [s.node, s.at])),
 };
-/** 쉴 때 서 있는 점(서로 가리지 않고 라노 말풍선에도 안 가리는 곳만). 처음 자리는 이 순서로 고른다 */
-export const REST_NODES = ['barFront', 'tableBack', 'door', 'tableRight', 'barSide', 'aisle', 'tableFront'];
 
 const EDGES: [string, string][] = [
-  ['sofa', 'barFront'], ['sofa', 'tableFront'], ['barFront', 'barSide'], ['barFront', 'tableFront'], ['barFront', 'tableLeft'],
-  ['barSide', 'tableLeft'], ['tableLeft', 'tableBack'], ['tableBack', 'aisle'], ['tableBack', 'tableRight'], ['tableRight', 'plaza'], ['tableRight', 'shelf'],
-  ['plaza', 'shelf'], ['plaza', 'tableFront'], ['tableFront', 'desk'], ['desk', 'door'], ['sofa', 'desk'],
+  ['sofa', 'barFront'], ['barFront', 'barSide'], ['barFront', 'tableFront'], ['barFront', 'tableLeft'],
+  ['barSide', 'tableLeft'], ['tableLeft', 'tableBack'], ['tableBack', 'tableRight'], ['tableRight', 'plaza'],
+  ['plaza', 'tableFront'], ['plaza', 'desk'], ['desk', 'door'], ['sofa', 'desk'],
   ['barSide', 'left'], ['left', 'farLeft'], ['tableRight', 'right'], ['right', 'farRight'],
+  // 휴식 공간의 자리로
+  ['door', 'sofaFront'], ['sofaFront', 'sofaL'], ['sofaFront', 'sofaR'], ['sofa', 'stools'], ['stools', 'stoolL'], ['stools', 'stoolR'],
+  ['barFront', 'poufL'], ['plaza', 'poufR'],
 ];
 
 export const RANO_SPOT: Point = [768, 562];

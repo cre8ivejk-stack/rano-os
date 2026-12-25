@@ -109,6 +109,26 @@ export class LiveTranscriber {
     if (s && !s.destroyed && s.writable) s.write(pcm);
   }
 
+  /** 파일을 한꺼번에 넣을 때: 받아쓰기 프로그램이 따라올 때까지 기다린다 */
+  async feed(pcm: Buffer): Promise<void> {
+    const s = this.child?.stdin;
+    if (!s || s.destroyed || !s.writable || s.write(pcm)) return;
+    await new Promise<void>((resolve) => {
+      const go = () => {
+        s.off('drain', go);
+        s.off('close', go);
+        resolve();
+      };
+      s.on('drain', go);
+      s.on('close', go);
+    });
+  }
+
+  /** 바로 끈다(멈춰서 새로 띄울 때·취소할 때) */
+  kill(): void {
+    this.child?.kill();
+  }
+
   /** 입력을 닫아 남은 글을 마무리하게 하고, 끝날 때까지 기다린다. 오래 걸리면 끈다. */
   async stop(timeoutMs = 20000): Promise<void> {
     const child = this.child;

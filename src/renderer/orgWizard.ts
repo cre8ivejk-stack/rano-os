@@ -736,19 +736,21 @@ export class MissionWizard {
 /** 다시 시작 확인 창: 지금 멈출 진행 중 과제와 사라질 승인 대기 수를 보여 주고 [다시 시작]을 눌러야 진행한다 */
 async function confirmRestart(): Promise<boolean> {
   let impact: { running: string[]; pending: number; queued: number } | null = null;
+  const meeting = await window.rano.meetingsList().then((l) => l.find((m) => m.state === 'recording')).catch(() => undefined);
   try {
     const [missions, approvals] = await Promise.all([window.rano.missionList(), window.rano.approvalsList()]);
     impact = restartImpact(missions ?? [], approvals ?? []);
   } catch {
     impact = null; // 숫자를 못 읽어도 확인 창은 띄운다(모른다고 알림)
   }
-  const busy = !impact || impact.running.length > 0 || impact.pending > 0;
+  const busy = !!meeting || !impact || impact.running.length > 0 || impact.pending > 0;
   return openModal({
     title: '앱을 지금 다시 시작할까요?',
     okText: '다시 시작',
     danger: busy,
     build: (body) => {
       const ul = el('ul', 'org-plain-list org-bullets');
+      if (meeting) ul.appendChild(el('li', 'org-restart-warn', `「${meeting.title}」 회의를 녹음하고 있어요. 다시 시작하면 녹음이 끝나요.`));
       if (!impact) {
         ul.appendChild(el('li', 'org-restart-warn', '진행 중 과제와 승인 대기를 확인하지 못했어요. 진행 중 과제는 멈추고 승인 대기는 사라져요.'));
       } else {
@@ -782,6 +784,8 @@ export function restartBox(notice: Notice): HTMLElement {
     b.textContent = '다시 시작하는 중…';
     try {
       await window.rano.orgRestart();
+      b.disabled = false; // 녹음을 계속하기로 했으면 다시 시작하지 않고 돌아온다
+      b.textContent = '앱 다시 시작';
     } catch {
       notice.show('앱을 다시 시작하지 못했어요. 앱을 직접 닫았다가 열어 주세요.', false);
       b.disabled = false;

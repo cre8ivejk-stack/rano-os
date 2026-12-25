@@ -25,7 +25,7 @@ export interface LeaderToolsDeps {
   emitActivity?: (text: string) => void;
   pastReports?: (taskId?: string, query?: string) => string; // 이 미션의 지난 과제 보고 읽기
   checkLater?: (minutes: number, what: string) => string; // 몇 분 뒤 다시 확인 예약(결과 안내 글을 돌려준다)
-  makeImage?: ImageMaker; // 이미지 만들기(설정 › 모델에서 Gemini 를 고른 때만). 있으면 make_image 도구를 붙인다 (0.9.29)
+  makeImage?: ImageMaker; // 이미지 만들기(설정 › 그림 만들기에서 Gemini 를 고른 때만). 있으면 make_image 도구를 붙인다 (0.9.29)
 }
 
 /**
