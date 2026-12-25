@@ -125,9 +125,9 @@ export class FloorView {
     this.roomEl.append(this.season.el, rug, el('div', 'fl-sky'), this.season.glow, lamp, this.fixedEl, ...props, ...fronts, this.tagsEl);
     // Gemini 별 표시: 방 그림의 것은 가장자리에서 잘리므로 덮고, 같은 별을 화면 안쪽 구석에 온전히 보인다
     this.roomEl.prepend(el('div', 'fl-star-cover'), el('div', 'fl-star'));
-    this.stageEl.appendChild(this.roomEl);
+    this.stageEl.append(this.roomEl, this.barsEl);
     new ResizeObserver(() => this.tidyTags()).observe(this.stageEl);
-    root.replaceChildren(this.sumEl, this.stageEl, this.barsEl);
+    root.replaceChildren(this.sumEl, this.stageEl);
   }
 
   update(statuses: MissionStatus[]): void {
@@ -259,6 +259,7 @@ export class FloorView {
     const faces = list.map(({ a, foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - topOf(a), w: tall * 0.66, h: tall * 0.6 }));
     const bounds = boxOf(this.stageEl);
     const blocks = [...this.roomEl.querySelectorAll('.fl-plate, .fl-spot')].map(boxOf);
+    if (this.barsEl.childElementCount) blocks.push(boxOf(this.barsEl)); // 승인 카드 뒤에 가리지 않게
     // 말풍선 먼저(머리 위), 그다음 이름표(발밑). 서로도, 남의 얼굴도 되도록 가리지 않는다
     const talk = list.flatMap(({ a, foot }) => (a.bubble ? [{ foot, top: topOf(a), b: a.bubble, w: a.bubble.offsetWidth, h: a.bubble.offsetHeight }] : []));
     const says = talk.map(({ foot, top, w, h }) => ({ x: foot.x - w / 2, y: foot.y - top * 1.02 - h, w, h }));
@@ -549,7 +550,7 @@ export class FloorView {
     this.fixedEl.appendChild(b);
   }
 
-  /** 승인을 기다리는 미션마다 한 줄: 일반 명령·폴더 밖 쓰기는 그 자리에서 승인·반려(명령 한 줄을 보임), 그 밖은 빨간 표 + [열어서 정하기] */
+  /** 승인을 기다리는 미션마다 카드 한 장: 일반 명령·폴더 밖 쓰기는 그 자리에서 승인·반려(명령 한 줄을 보임), 그 밖은 빨간 표 + [열어서 정하기] */
   private approvalBar(s: MissionStatus, mine: ApprovalRequest[]): HTMLElement {
     const a = mine[0];
     const bar = el('div', 'fl-actbar');
@@ -673,13 +674,15 @@ export class FloorView {
     this.spotButton(`📚 결과물 ${this.outputsCount}`, '결과물함으로 가기', SHELF_SPOT, 'fl-spot', () => this.onOutputsClick());
     this.syncActors(specs);
 
-    // 승인 띠: 다른 층의 것도 모두 보인다
+    // 승인 카드: 방 위에 겹쳐 띄워 방 크기는 그대로 둔다. 다른 층의 것도 모두 보이고, 먼저 온 것이 맨 아래에 있어 새 카드가 와도 밀리지 않는다
+    const waiting = [...new Set(this.pending.map((a) => a.missionId))];
     this.barsEl.replaceChildren(
-      ...this.statuses.flatMap((s) => {
-        const mine = this.pendingOf(s.missionId);
-        return mine.length ? [this.approvalBar(s, mine)] : [];
+      ...waiting.flatMap((id) => {
+        const s = this.statuses.find((x) => x.missionId === id);
+        return s ? [this.approvalBar(s, this.pendingOf(id))] : [];
       }),
     );
+    this.tidyTags();
 
     if (focusKey) for (const n of Array.from(this.root.querySelectorAll<HTMLElement>('[data-key]'))) if (n.dataset.key === focusKey) n.focus({ preventScroll: true });
   }

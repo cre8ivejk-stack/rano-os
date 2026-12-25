@@ -1245,7 +1245,11 @@ button.fl-chip:hover { border-color: var(--accent); }
 .room-mode .fl-sum { position: absolute; left: 24px; right: 24px; top: 62px; z-index: 2; pointer-events: none; }
 .fl-side { position: absolute; right: 0; top: -40px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .room-mode .fl-sum button, .room-mode .fl-sum .fl-chip { pointer-events: auto; }
-.room-mode .fl-bars { flex: none; max-height: 40%; overflow-y: auto; padding: 8px 12px; }
+/* 승인 카드: 방을 줄이지 않고 왼쪽 아래 어두운 구석에 겹쳐 띄운다. 새 카드는 위로 쌓인다 */
+.room-mode .fl-bars { position: absolute; left: 24px; bottom: 16px; z-index: 1000; width: min(340px, calc(100% - 48px)); max-height: max(40%, 190px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 250, 244, 0.6) transparent; flex-direction: column-reverse; }
+.room-mode .fl-actbar { flex: none; }
+.room-mode .fl-act-text { flex: 1 0 100%; overflow-wrap: anywhere; }
+.room-mode .fl-actbar .now-cmd { margin-top: 3px; white-space: normal; }
 /* isolation: 방 안의 z-index(캐릭터 y 좌표, 이름표 800)가 설정 창 같은 덮개(50) 위로 올라오지 않게 가둔다 */
 .fl-stage { position: relative; isolation: isolate; flex: 1 0 320px; overflow: hidden; background: #2a1f1a; container-type: size; }
 /* 방 크기를 길이로 정해 두어야 안쪽 별이 같은 값을 물려받는다 */
@@ -1335,6 +1339,8 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-say-work { background: #e4effd; border-color: #3f6ea8; color: #234a7c; }
 /* 리더 대화를 열어 방이 좁아지면 말풍선은 한 줄만, 팀원 이름표는 표시만(올려 두면 이름이 보인다) */
 @container (max-width: 860px) { .fl-say small, .fl-tag-name { display: none; } }
+/* 틀이 좁으면 방 아래에 빈 바닥이 남는다: 승인 카드를 옆으로 넓고 낮게 펴서 방을 가리지 않는다 */
+@container (max-width: 860px) { .room-mode .fl-bars { width: calc(100% - 48px); } .room-mode .fl-act-text { flex: 1 1 300px; } }
 .fl-confetti { width: 12%; height: 26%; transform: translate(-50%, -85%); pointer-events: none; overflow: hidden; z-index: 900; }
 .fl-confetti i { position: absolute; top: -8px; left: var(--x); width: 6px; height: 6px; background: var(--c); animation: fl-fall 2.2s linear var(--d) both; }
 .fl-bars { display: flex; flex-direction: column; gap: 6px; }
