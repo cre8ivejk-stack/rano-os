@@ -1,9 +1,9 @@
 // 현황판의 사무실: 큰 방 하나에 모두 모이고, 미션마다 파티션 한 칸을 쓴다(한 층에 여섯 칸, 넘으면 2층).
-// 일하는 리더는 자기 칸 책상 의자에 앉고 팀원(과 둘째 리더)은 곁에 서며, 쉬는 리더는 커피 바와 소파가 있는 휴식 공간에 모여 앉아 있는다(돌아다니거나 혼잣말하지 않는다). 말풍선 색으로 상태를 나눈다.
+// 일하는 리더는 자기 칸 책상, 둘째 리더는 칸 앞 보조 책상, 셋째부터는 가운데 탁자에 앉고, 팀원은 노트북이나 서류를 들고 곁에 서며, 쉬는 리더는 커피 바와 소파가 있는 휴식 공간에 모여 앉아 있는다(돌아다니거나 혼잣말하지 않는다). 말풍선 색으로 상태를 나눈다.
 // 승인을 기다리는 과제는 사무실 아래 띠에서 일반 명령·폴더 밖 쓰기만 그 자리에서 승인·반려하고, 커밋·지우기 등은 빨간 표와 [열어서 정하기]로 승인함에서 본다.
 import { canQuickApprove, carefulTag, commandOf, filesOf } from './approvalSafety.js';
 import { el, formatTime, roleLabel } from './dom.js';
-import { BELL_SPOT, BOOTHS, LAMP_SPOT, LOUNGE_PROPS, LOUNGE_RUG, PLAN_H, PLAN_W, RANO_SPOT, SEATS, SHELF_SPOT, distance, route, type Point, type Seat } from './floorPlan.js';
+import { BELL_SPOT, BOOTHS, LAMP_SPOT, LOUNGE_PROPS, LOUNGE_RUG, PLAN_H, PLAN_W, RANO_SPOT, SEATS, SHELF_SPOT, TABLE_SEATS, distance, route, type Point, type Seat } from './floorPlan.js';
 import { LOOK_EVENT, loadLook, SeasonView, WeatherWatch } from './season.js';
 import { skyOf } from './seasonRules.js';
 import { layoutTags, type Box } from './tagLayout.js';
@@ -23,6 +23,7 @@ interface ActorSpec {
   state: ActorState;
   say?: Say;
   spot: Point;
+  hold?: number; // 일하는 팀원: 노트북이나 서류를 든 그림(assets/office/team.webp)의 칸
   seat?: Seat; // 휴식 공간의 자리나 책상 의자면 닿았을 때 앉는다
   missionId?: string;
   selected?: boolean;
@@ -47,8 +48,9 @@ const WALK_MS_PER_PX = 20;
 // 캐릭터 그림(assets/office/people.webp, 5칸×2줄): 0 안경 1 단발 2 모자 3 긴 머리 4 곱슬머리 5 고양이 6 토끼 7 곰 8 여우 9 부엉이
 // 앉은 리더 그림(assets/office/lounge.webp 윗줄, desk.webp)은 LEADERS 와 같은 순서다
 const LEADERS = [0, 5, 6, 2, 8, 3];
-const MEMBERS = [1, 7, 3];
-const REVIEWER = 9;
+// 팀원은 리더와 다른 얼굴만 쓴다. hold 는 일할 때 든 그림: 0 단발+노트북 1 곰+노트북 2 부엉이+서류판 3 단발+서류
+const MEMBERS = [{ sprite: 1, hold: 0 }, { sprite: 7, hold: 1 }, { sprite: 1, hold: 3 }];
+const REVIEWER = { sprite: 9, hold: 2 };
 const RANO = 4;
 
 function minutesSince(iso: string): number {
@@ -248,16 +250,18 @@ export class FloorView {
     const list = [...this.actors.values()].map((a) => ({ a, foot: boxOf(a.node) })).sort((p, q) => p.foot.y - q.foot.y || p.foot.x - q.foot.x);
     const drop = room.width * 0.0055; // 발끝과 이름표 사이
     const tall = room.width * 0.0615; // 캐릭터 키(styles.css --w 4.7cqw 의 314/240)
+    const under = (a: Actor) => drop - (a.timer === null ? (room.width * (a.spec.seat?.tagUp ?? 0)) / PLAN_W : 0);
     const tags = list.map(({ a, foot }) => {
       const w = a.tag.offsetWidth;
-      return { x: foot.x - w / 2, y: foot.y + drop, w, h: a.tag.offsetHeight };
+      return { x: foot.x - w / 2, y: foot.y + under(a), w, h: a.tag.offsetHeight };
     });
-    const faces = list.map(({ foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - tall, w: tall * 0.66, h: tall * 0.6 }));
+    const topOf = (a: Actor) => tall * (a.node.classList.contains('fl-desk') ? 1.25 : 1); // 책상에 앉으면 의자 높이만큼 머리가 위에 있다
+    const faces = list.map(({ a, foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - topOf(a), w: tall * 0.66, h: tall * 0.6 }));
     const bounds = boxOf(this.stageEl);
     const blocks = [...this.roomEl.querySelectorAll('.fl-plate, .fl-spot')].map(boxOf);
     // 말풍선 먼저(머리 위), 그다음 이름표(발밑). 서로도, 남의 얼굴도 되도록 가리지 않는다
-    const talk = list.flatMap(({ a, foot }) => (a.bubble ? [{ foot, b: a.bubble, w: a.bubble.offsetWidth, h: a.bubble.offsetHeight }] : []));
-    const says = talk.map(({ foot, w, h }) => ({ x: foot.x - w / 2, y: foot.y - tall * 1.02 - h, w, h }));
+    const talk = list.flatMap(({ a, foot }) => (a.bubble ? [{ foot, top: topOf(a), b: a.bubble, w: a.bubble.offsetWidth, h: a.bubble.offsetHeight }] : []));
+    const says = talk.map(({ foot, top, w, h }) => ({ x: foot.x - w / 2, y: foot.y - top * 1.02 - h, w, h }));
     layoutTags(says, blocks, faces, bounds, true).forEach(([dx, dy], i) => {
       const { foot, b } = talk[i];
       b.style.left = `${(foot.x / room.width) * 100}%`;
@@ -268,7 +272,7 @@ export class FloorView {
     layoutTags(tags, blocks, faces, bounds).forEach(([dx, dy], i) => {
       const { a, foot } = list[i];
       a.tag.style.left = `${(foot.x / room.width) * 100}%`;
-      a.tag.style.top = `${((foot.y + drop) / room.height) * 100}%`;
+      a.tag.style.top = `${((foot.y + under(a)) / room.height) * 100}%`;
       a.tag.style.translate = `${dx}px ${dy}px`;
     });
   }
@@ -395,6 +399,8 @@ export class FloorView {
       } else if (distance(a.goal, spec.spot) >= 2) this.goTo(a, spec.spot);
       a.node.dataset.state = spec.state;
       a.node.classList.toggle('fl-sel', !!spec.selected);
+      a.node.classList.toggle('fl-hold', spec.hold !== undefined);
+      a.node.style.setProperty('--hold', String(spec.hold ?? 0));
       a.tag.classList.toggle('fl-sel', !!spec.selected);
       a.node.title = spec.hint;
       a.tag.title = spec.hint;
@@ -410,7 +416,7 @@ export class FloorView {
   }
 
   // ---------- 미션 한 칸 ----------
-  private missionActors(s: MissionStatus, index: number): { specs: ActorSpec[]; hidden: number } {
+  private missionActors(s: MissionStatus, index: number, table: Seat[]): { specs: ActorSpec[]; hidden: number } {
     const booth = BOOTHS[index % PER_FLOOR];
     const running = this.runningOf(s);
     const mine = this.pendingOf(s.missionId);
@@ -443,7 +449,8 @@ export class FloorView {
       leaders.push({
         key: i ? `${lead}:${t.id}` : lead,
         sprite,
-        name: `👑 ${name}${running.length > 1 ? ` ${i + 1}` : ''}`,
+        // 여럿이면 짧게: 자기 칸에는 이름판이 있어 순서만, 가운데 탁자(셋째부터)는 미션 이름까지
+        name: running.length === 1 ? `👑 ${name}` : i < 2 ? `👑 리더 ${i + 1}` : `👑 ${name} ${i + 1}`,
         state: waiting ? 'wait' : 'type',
         say: waiting ? { kind: 'warn', title: '! 승인 대기!', sub: running.length > 1 ? undefined : short(t.title, 24) } : { kind: 'work', title: short(t.title, 24), sub: running.length > 1 ? undefined : time },
         missionId: s.missionId,
@@ -452,12 +459,14 @@ export class FloorView {
       });
       team.forEach((m, k) => {
         const reviewing = m.state === 'reviewing';
+        const who = reviewing || /review/i.test(m.role) ? REVIEWER : MEMBERS[k % MEMBERS.length];
         const label = roleLabel(m.role) || m.role.replace(/^(personal|work)-/, ''); // 구역 이름은 빼야 서로 구분된다
         const icon = m.state === 'working' ? '🔧' : reviewing ? '🔍' : m.state === 'done' ? '✔' : '⏸';
         const stateText = m.state === 'working' ? '작업 중' : reviewing ? '검수 중' : m.state === 'done' ? '끝남' : '대기';
         members.push({
           key: `member:${s.missionId}:${t.id}:${k}:${m.role}`,
-          sprite: reviewing || /review/i.test(m.role) ? REVIEWER : MEMBERS[k % MEMBERS.length],
+          sprite: who.sprite,
+          hold: m.state === 'working' || reviewing ? who.hold : undefined,
           name: short(label, 12),
           icon,
           state: m.state === 'working' ? 'type' : reviewing ? 'review' : 'rest',
@@ -467,13 +476,15 @@ export class FloorView {
       });
     });
     // 자리는 리더 → 일하는 팀원 → 나머지 순서. 모자라거나, 리더가 둘 이상이라 붐비면 나머지는 이름판에 "+N명"으로 보인다
-    const free = [...booth.team];
+    const free = [...(leaders.length > 1 ? booth.sideTeam : booth.team)];
     const specs: ActorSpec[] = [];
     leaders.forEach((x, i) => {
-      // 의자는 칸마다 하나라 첫 과제의 리더가 앉고, 나머지는 바로 옆에 선다
-      if (!i) specs.push({ ...x, spot: booth.chair, seat: { desk: true, at: booth.chair, flip: index % PER_FLOOR >= 3 } });
-      const spot = i ? free.shift() : undefined;
-      if (spot) specs.push({ ...x, spot });
+      // 첫째는 자기 책상, 둘째는 보조 책상, 셋째부터는 모든 칸이 함께 쓰는 가운데 탁자
+      const at = i ? booth.side : booth.chair;
+      // 안쪽 두 칸(2·3)의 보조 책상 바로 앞은 가운데 탁자라, 이름표가 탁자에 앉은 사람 것으로 보이지 않게 위로 올린다
+      const inner = i === 1 && [2, 3].includes(index % PER_FLOOR);
+      const seat = i < 2 ? { desk: true, at, flip: index % PER_FLOOR >= 3, tagUp: inner ? 50 : 0 } : table.shift();
+      if (seat) specs.push({ ...x, spot: seat.at, seat });
     });
     for (const x of [...members.filter((m) => m.state !== 'rest'), ...(leaders.length > 1 ? [] : members.filter((m) => m.state === 'rest'))]) {
       const spot = free.shift();
@@ -482,9 +493,19 @@ export class FloorView {
     return { specs, hidden: leaders.length + members.length - specs.length };
   }
 
+  /** 리더가 여럿일 때만 꺼내 놓는 보조 책상·노트북 */
+  private gear(cls: string, at: Point, z: number, flip: boolean) {
+    const n = el('span', `fl-gear ${cls}${flip ? ' fl-flip' : ''}`);
+    n.style.zIndex = String(z);
+    this.put(n, at);
+    this.fixedEl.appendChild(n);
+  }
+
   private drawBooth(s: MissionStatus, index: number, hidden: number) {
     const booth = BOOTHS[index % PER_FLOOR];
-    const working = this.runningOf(s).length > 0;
+    const running = this.runningOf(s).length;
+    const working = running > 0;
+    if (running > 1) this.gear('fl-sidedesk', booth.side, booth.side[1] - 1, index % PER_FLOOR >= 3);
     if (working) {
       const glow = el('span', 'fl-glow');
       glow.style.setProperty('--c', booth.color);
@@ -631,11 +652,13 @@ export class FloorView {
     // 칸(이름판·불빛)과 사람
     this.fixedEl.replaceChildren();
     const specs: ActorSpec[] = [];
+    const table = [...TABLE_SEATS];
     here.forEach((s, i) => {
-      const got = this.missionActors(s, first + i);
+      const got = this.missionActors(s, first + i, table);
       specs.push(...got.specs);
       this.drawBooth(s, first + i, got.hidden);
     });
+    for (const t of TABLE_SEATS) if (!table.includes(t)) this.gear('fl-laptop', t.laptop, t.at[1] - 1, t.flip);
     if (this.showVacant && here.length < PER_FLOOR) this.spotButton('+ 새 미션', '새 미션 만들기', BOOTHS[here.length].plate, 'fl-plate fl-vacant', () => this.onNewMission());
     specs.push({
       key: 'rano',

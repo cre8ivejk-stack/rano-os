@@ -92,8 +92,9 @@ test('열두 개까지만 넣을 수 있다', async () => {
   assert.match(r.message, /12개까지/);
   assert.equal(readdirSync(folder).length, 12);
   assert.equal((await store.list()).length, 12);
-  const first = (await store.list())[0];
-  assert.equal(first.title, '칸 1', '만든 순서대로 보인다');
+  const all = await store.list();
+  assert.deepEqual(all.map((v) => v.title), Array.from({ length: 12 }, (_, i) => `칸 ${i + 1}`), '한꺼번에 만들어도 만든 순서대로 보인다');
+  const first = all[0];
   assert.equal((await store.remove(first.id)).ok, true);
   assert.equal((await store.install(p.token)).ok, true, '하나 지우면 다시 넣을 수 있다');
 });

@@ -1,7 +1,7 @@
 // 0.9.34: 꼭 알릴 파일(watchPaths) — 커밋·배포 카드에 따로 알리기, 새 판으로 바꿀 때 예전 앱 한 벌 남기기
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -50,10 +50,13 @@ test('실제 저장소에서: 고친 파일·새 파일·이름 바꾼 파일을
   assert.equal(pendingFiles(path.join(dir, 'none')).length, 0); // 없는 폴더는 빈 목록
 });
 
-test('바꾸는 셸 글을 실제로 돌린다: 새 판이 들어가고 예전 앱은 한 벌 남는다', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rano-swap-'));
+test('바꾸는 셸 글을 실제로 돌린다: 새 판이 들어가고 예전 앱은 한 벌 남는다', (t) => {
+  // 가짜 .app 이 맥 앱 검색에 나오지 않게 .noindex 폴더에 만들고, 끝나면 지운다
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rano-swap-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const dir = path.join(tmp, 'apps.noindex');
   const bin = path.join(dir, 'bin');
-  mkdirSync(bin);
+  mkdirSync(bin, { recursive: true });
   // open 은 가짜로 바꿔 실제 앱을 켜지 않는다
   writeFileSync(path.join(bin, 'open'), '#!/bin/sh\necho "$1" > "$(dirname "$0")/opened"\n');
   chmodSync(path.join(bin, 'open'), 0o755);

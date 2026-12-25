@@ -1304,10 +1304,17 @@ button.fl-chip:hover { border-color: var(--accent); }
 /* 휴식 공간: 앉아서 커피를 든 리더와 가구(lounge.webp, 6칸×2줄) */
 .fl-sit .fl-person { --w: 4.4cqw; background: url("../../assets/office/lounge.webp") calc(var(--sit) * 20%) 0 / 600% 200%; }
 .fl-sit .fl-shade { display: none; }
-/* 자기 칸 의자에 앉아 타자 치는 리더(desk.webp, 의자까지 그려 있음) */
-.fl-desk .fl-person { --w: 5.25cqw; background: url("../../assets/office/desk.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
+/* 자기 칸 의자에서 책상을 향해(뒷모습) 타자 치는 리더(desk.webp, 의자까지 그려 있음). 손이 배경 그림의 키보드에 닿는 크기라 --w 를 바꾸면 자리도 맞춘다 */
+.fl-desk .fl-person { --w: 6.03cqw; aspect-ratio: 280 / 390; background: url("../../assets/office/desk.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
+/* 일하는 팀원: 노트북이나 서류를 들고 선 모습(team.webp, 340×446 칸 4개) */
+.fl-hold .fl-person { aspect-ratio: 340 / 446; background: url("../../assets/office/team.webp") calc(var(--hold) * 33.3333%) 0 / 400% 100%; }
+/* 보조 책상(자리는 의자 바퀴)·노트북(자리는 자판 가운데). 앉은 리더의 손이 자판에 닿게 맞춘 크기 */
+.fl-gear { pointer-events: none; transform: translate(var(--x), var(--y)); }
+.fl-gear.fl-flip { transform: scaleX(-1) translate(var(--x), var(--y)); transform-origin: 0 50%; }
+.fl-sidedesk { --x: -77.7%; --y: -88.8%; width: 6.99cqw; aspect-ratio: 470 / 456; background: url("../../assets/office/sidedesk.webp") 0 0 / 100% 100%; }
+.fl-laptop { --x: -54.9%; --y: -66.7%; width: 3.04cqw; aspect-ratio: 255 / 240; background: url("../../assets/office/laptop.webp") 0 0 / 100% 100%; }
 .fl-prop { aspect-ratio: 240 / 314; transform: translate(-50%, -100%); background: url("../../assets/office/lounge.webp") calc(var(--col) * 20%) 100% / 600% 200%; pointer-events: none; }
-.fl-rug { width: 15.5%; aspect-ratio: 2.1 / 1; transform: translate(-50%, -50%); border-radius: 50%; border: 0.22cqw solid #6e3b2a; background: radial-gradient(closest-side, #c98d62 0 58%, #f0dcb4 59% 64%, #a9573d 65% 86%, #f0dcb4 87% 91%, #a9573d 92%); opacity: 0.85; pointer-events: none; }
+.fl-rug { width: 12.8%; aspect-ratio: 2.1 / 1; transform: translate(-50%, -50%); border-radius: 50%; border: 0.22cqw solid #6e3b2a; background: radial-gradient(closest-side, #c98d62 0 58%, #f0dcb4 59% 64%, #a9573d 65% 86%, #f0dcb4 87% 91%, #a9573d 92%); opacity: 0.85; pointer-events: none; }
 .fl-actor[data-state="type"] .fl-person { animation: fl-type 0.8s steps(2) infinite; }
 .fl-actor[data-state="review"] .fl-person { animation: fl-look 2.6s ease-in-out infinite; }
 .fl-actor[data-state="rest"] .fl-person { animation: fl-breath 3.4s ease-in-out infinite; }

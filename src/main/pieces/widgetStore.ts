@@ -25,6 +25,7 @@ export class WidgetStore {
   private readonly dir: string;
   private readonly proposals = new Map<string, WidgetProposal>();
   private timer: NodeJS.Timeout | null = null;
+  private lastAt = 0; // 마지막 구성안에 적은 만든 시각(ms)
 
   constructor(private readonly deps: WidgetStoreDeps) {
     this.dir = path.join(deps.rootDir, 'widgets');
@@ -92,7 +93,9 @@ export class WidgetStore {
     } catch {
       ids = [];
     }
-    const r = normalizeSpec(input, ids, new Date());
+    // 만든 시각이 겹치면 순서가 id(무작위)로 정해지므로, 앞 구성안보다 늘 1ms 이상 뒤로 적어요
+    this.lastAt = Math.max(Date.now(), this.lastAt + 1);
+    const r = normalizeSpec(input, ids, new Date(this.lastAt));
     if (!r.ok) return r;
     const [view] = await this.views([r.spec]);
     const reason = String(why ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);

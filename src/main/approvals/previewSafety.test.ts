@@ -1,13 +1,16 @@
 // [시안 열기] 안전 확인 시험. 실행: npm run build 후 `node --test dist/main/approvals/previewSafety.test.js`
 // (실제로 열지는 않고 판단만 본다)
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { checkPreviewFile, taskDraftsDir } from './previewSafety.js';
 
-const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'rano-preview-')));
+// 가짜 .app 이 맥 앱 검색에 나오지 않게 .noindex 폴더에 만들고, 끝나면 지운다
+const TMP = realpathSync(mkdtempSync(path.join(tmpdir(), 'rano-preview-')));
+const ROOT = path.join(TMP, 'apps.noindex');
+after(() => rmSync(TMP, { recursive: true, force: true }));
 const RUNS = path.join(ROOT, 'runs');
 const DIR = taskDraftsDir(RUNS, 'm1', 't1')!;
 const OTHER_TASK = taskDraftsDir(RUNS, 'm1', 't2')!;
