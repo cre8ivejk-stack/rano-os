@@ -87,6 +87,7 @@ export class FloorView {
   private readonly fixedEl = el('div', 'fl-fixed'); // 이름판·불빛·창구: 그릴 때마다 새로
   private readonly tagsEl = el('div', 'fl-tags'); // 이름표·말풍선은 사람들보다 앞에 모아 그린다(다른 사람 몸에 안 가리게)
   private readonly barsEl = el('div', 'fl-bars');
+  private readonly noChairs: HTMLElement[]; // 칸마다, 리더가 앉으면 방 그림의 빈 의자를 지우는 조각(앉은 그림에 의자가 있어 둘로 보인다)
   private tagFrame: number | null = null;
   private readonly season = new SeasonView(); // 코너 장식·깃발줄·창밖
   private readonly weather = new WeatherWatch(() => this.render());
@@ -121,8 +122,15 @@ export class FloorView {
       n.style.zIndex = String(b.chair[1] + 1);
       return [n];
     });
+    this.noChairs = BOOTHS.map((b, i) => {
+      const n = el('span', 'fl-nochair');
+      n.style.setProperty('--i', String(i));
+      n.hidden = true;
+      this.put(n, b.empty);
+      return n;
+    });
     window.addEventListener(LOOK_EVENT, () => this.render());
-    this.roomEl.append(this.season.el, rug, el('div', 'fl-sky'), this.season.glow, lamp, this.fixedEl, ...props, ...fronts, this.tagsEl);
+    this.roomEl.append(this.season.el, ...this.noChairs, rug, el('div', 'fl-sky'), this.season.glow, lamp, this.fixedEl, ...props, ...fronts, this.tagsEl);
     // Gemini 별 표시: 방 그림의 것은 가장자리에서 잘리므로 덮고, 같은 별을 화면 안쪽 구석에 온전히 보인다
     this.roomEl.prepend(el('div', 'fl-star-cover'), el('div', 'fl-star'));
     this.stageEl.append(this.roomEl, this.barsEl);
@@ -224,7 +232,9 @@ export class FloorView {
 
   private place(a: Actor, p: Point, ms: number) {
     a.node.style.transition = ms ? `left ${ms}ms linear, top ${ms}ms linear` : 'none';
-    a.node.style.zIndex = String(Math.round(Math.max(p[1], ms ? a.at[1] : 0)));
+    // 걷는 동안은 두 점 중 앞쪽 순서로. 책상 의자를 오갈 때는 칸막이(의자보다 앞)를 뚫고 나오지 않게 의자 순서로
+    const chair = ms ? BOOTHS.find((b) => b.chair === p || b.chair === a.at)?.chair : undefined;
+    a.node.style.zIndex = String(Math.round(chair ? chair[1] : Math.max(p[1], ms ? a.at[1] : 0)));
     this.put(a.node, p);
     a.at = p;
     this.tidyTags();
@@ -235,9 +245,15 @@ export class FloorView {
     if (this.tagFrame !== null || !this.visible) return;
     this.tagFrame = window.requestAnimationFrame(() => {
       this.tagFrame = null;
+      this.hideChairs();
       this.placeTags();
       if ([...this.actors.values()].some((a) => a.timer !== null)) this.tidyTags();
     });
+  }
+
+  private hideChairs() {
+    const sitting = [...this.actors.values()].filter((a) => a.timer === null && a.spec.seat?.desk).map((a) => a.at);
+    BOOTHS.forEach((b, i) => (this.noChairs[i].hidden = !sitting.includes(b.chair)));
   }
 
   private placeTags() {
@@ -294,6 +310,7 @@ export class FloorView {
     if (!next) {
       a.timer = null;
       a.node.classList.remove('fl-walk');
+      this.place(a, a.at, 0); // 걷느라 앞으로 올린 순서를 자리의 것으로 되돌린다
       this.settle(a);
       window.setTimeout(() => this.tidyTags(), 80); // 마지막 걸음이 다 그려진 자리로
       return;

@@ -1279,6 +1279,9 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-snow { animation: fl-snow 8s linear infinite; }
 @keyframes fl-rain { from { transform: translate(5px, -24px); } to { transform: translate(-5px, 24px); } }
 @keyframes fl-snow { 0% { transform: translateY(-16px); opacity: 0; } 15%, 85% { opacity: 1; } 50% { transform: translateX(3px); } 100% { transform: translateY(16px); opacity: 0; } }
+/* 앉은 리더 뒤의 빈 의자 지우기(nochair.webp, 60×76 칸 6개). .fl-sky 보다 뒤라 저녁·밤 색은 저절로 입는다 */
+.fl-nochair { width: calc(100% * 60 / 1344); aspect-ratio: 60 / 76; background: url("../../assets/office/nochair.webp") calc(var(--i) * 20%) 0 / 600% 100%; pointer-events: none; }
+.fl-nochair[hidden] { display: none; }
 /* 의자 앞 칸막이: .fl-sky 보다 앞에 있으므로 같은 색을 직접 곱한다(색 = 1 - 진하기 + 진하기 × .fl-sky 색) */
 .fl-front { --tint: #fff; inset: 0; background: linear-gradient(var(--tint), var(--tint)), url("../../assets/office/office.webp") 0 0 / 100% 100%; background-blend-mode: multiply; pointer-events: none; }
 .fl-stage[data-sky="day"]:is([data-weather="cloud"], [data-weather="rain"], [data-weather="snow"]) .fl-front { --tint: #dde0e5; }
