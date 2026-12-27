@@ -88,7 +88,7 @@ const EDGES: [string, string][] = [
   ['barFront', 'poufL'], ['plaza', 'poufR'],
 ];
 
-export const RANO_SPOT: Point = [748, 650]; // 안내 창구 앞 빈 바닥. 소파(오른쪽 끝 684)·승인 창구 단추(왼쪽 끝 795)와 겹치지 않고, 뒤쪽 휴식 자리의 이름표가 얼굴을 가리지 않는다
+export const RANO_SPOT: Point = [752, 658]; // 안내 창구 앞 빈 바닥. 소파(오른쪽 끝 684)·승인 창구 단추(왼쪽 끝 795)와 겹치지 않고, 뒤쪽 휴식 자리의 이름표가 얼굴을 가리지 않는다
 export const BELL_SPOT: Point = [838, 634];
 export const SHELF_SPOT: Point = [985, 592];
 export const LAMP_SPOT: Point = [672, 395];

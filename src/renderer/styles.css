@@ -1323,9 +1323,9 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-actor.fl-sel .fl-ring, .fl-actor:focus-visible .fl-ring { display: block; }
 .fl-person { --w: 5.875cqw; left: calc(var(--w) / -2); bottom: -0.2cqw; width: var(--w); aspect-ratio: 300 / 314; background: url("../../assets/office/people.webp") calc(var(--col) * 25%) calc(var(--row) * 100%) / 500% 200%; transform-origin: 50% 100%; }
 .fl-flip .fl-person { scale: -1 1; }
-/* 라노: 네 발로 선 한 장짜리 그림 */
-.fl-rano .fl-person { --w: 5.74cqw; aspect-ratio: 480 / 394; background: url("../../assets/office/rano.webp") 0 0 / 100% 100%; }
-.fl-rano .fl-shade { width: 4.6cqw; left: -2.3cqw; }
+/* 라노: 재킷을 입고 서서 지휘하는 한 장짜리 그림. 리더들의 리더라 다른 리더보다 1.3배쯤 크다(크기를 바꾸면 floor.ts topOf 도) */
+.fl-rano .fl-person { --w: 6.74cqw; aspect-ratio: 458 / 528; background: url("../../assets/office/rano.webp") 0 0 / 100% 100%; }
+.fl-rano .fl-shade { width: 4.8cqw; height: 1.2cqw; left: -2.4cqw; top: -0.8cqw; }
 /* 휴식 공간: 앉아서 커피를 든 리더(sit.webp, 320×320 칸 6개)와 가구(lounge.webp, 240×314 칸 2개) */
 .fl-sit .fl-person { --w: 5.85cqw; aspect-ratio: 1; background: url("../../assets/office/sit.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
 /* 앉으면 엉덩이 밑과 뒤쪽 가구에 그림자가 진다. 뒤집힌 그림도 그림자는 오른쪽으로 */

@@ -296,18 +296,19 @@ export class FloorView {
       const w = a.tag.offsetWidth;
       return { x: foot.x - w / 2, y: foot.y + under(a), w, h: a.tag.offsetHeight };
     });
-    // 책상에 앉으면 의자 높이만큼 머리가 위에 있고, 네 발로 선 라노는 키가 낮다
-    const topOf = (a: Actor) => tall * (a.node.classList.contains('fl-desk') ? 1.25 : a.spec.sprite === RANO ? 0.78 : 1);
+    // 책상에 앉으면 의자 높이만큼 머리가 위에 있고, 라노는 키가 더 크다
+    const topOf = (a: Actor) => tall * (a.node.classList.contains('fl-desk') || a.spec.sprite === RANO ? 1.25 : 1);
     const faces = list.map(({ a, foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - topOf(a), w: tall * 0.66, h: tall * 0.6 }));
     const bounds = boxOf(this.stageEl);
     const blocks = [...this.roomEl.querySelectorAll('.fl-plate, .fl-spot')].map(boxOf);
     if (this.barsEl.childElementCount) blocks.push(boxOf(this.barsEl)); // 승인 카드 뒤에 가리지 않게
     // 말풍선 먼저(머리 위), 그다음 이름표(발밑). 서로도, 남의 얼굴도 되도록 가리지 않는다
-    const talk = list.flatMap(({ a, foot }) => (a.bubble ? [{ foot, top: topOf(a), b: a.bubble, w: a.bubble.offsetWidth, h: a.bubble.offsetHeight }] : []));
-    const says = talk.map(({ foot, top, w, h }) => ({ x: foot.x - w / 2, y: foot.y - top * 1.02 - h, w, h }));
+    const talk = list.flatMap(({ a, foot }) => (a.bubble ? [{ a, foot, top: topOf(a), b: a.bubble, w: a.bubble.offsetWidth, h: a.bubble.offsetHeight }] : []));
+    // 라노의 말풍선은 머리 옆(창구 쪽)에 띄운다. 머리 위는 뒤쪽 휴식 자리의 이름표 자리다
+    const says = talk.map(({ a, foot, top, w, h }) => (a.spec.sprite === RANO ? { x: foot.x + tall * 0.42, y: foot.y - top * 0.95, w, h } : { x: foot.x - w / 2, y: foot.y - top * 1.02 - h, w, h }));
     layoutTags(says, blocks, faces, bounds, true).forEach(([dx, dy], i) => {
-      const { foot, b } = talk[i];
-      b.style.left = `${(foot.x / room.width) * 100}%`;
+      const { b, w } = talk[i];
+      b.style.left = `${((says[i].x + w / 2) / room.width) * 100}%`;
       b.style.top = `${(says[i].y / room.height) * 100}%`;
       b.style.translate = `${dx}px ${dy}px`;
       blocks.push({ ...says[i], x: says[i].x + dx, y: says[i].y + dy });
