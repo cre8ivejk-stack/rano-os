@@ -55,9 +55,9 @@ test('크롬 안내 파일·셸 스크립트: 우리 확장만 허용, 빈칸·�
   assert.deepEqual(m.allowed_origins, [`chrome-extension://${EXTENSION_ID}/`]);
   assert.equal(nativeHostsDir('/Users/a'), '/Users/a/Library/Application Support/Google/Chrome/NativeMessagingHosts');
   assert.equal(shQuote("a b'c$d"), `'a b'\\''c$d'`);
-  const w = hostWrapper('/Applications/라노 OS.app/Contents/MacOS/라노 OS', '/d/host.js', '/d/s.sock');
+  const w = hostWrapper('/Applications/라노OS.app/Contents/MacOS/라노OS', '/d/host.js', '/d/s.sock');
   assert.ok(w.startsWith('#!/bin/sh\n'));
-  assert.ok(w.includes(`exec '/Applications/라노 OS.app/Contents/MacOS/라노 OS' '/d/host.js' '/d/s.sock'`));
+  assert.ok(w.includes(`exec '/Applications/라노OS.app/Contents/MacOS/라노OS' '/d/host.js' '/d/s.sock'`));
   assert.ok(w.includes('export ELECTRON_RUN_AS_NODE'));
 });
 

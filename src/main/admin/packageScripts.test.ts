@@ -1,6 +1,6 @@
 // package.json 스크립트 시험.
 // - test: 시험을 한 번에 돌리는 명령이 있고, src/main 아래 시험 파일을 모두 잡는지
-// - package:check: 포장 전에 켜진 라노 OS 앱(설치한 앱·out 폴더 앱의 본체와 도우미)을 찾는 패턴이 맞는지
+// - package:check: 포장 전에 켜진 라노OS 앱(설치한 앱·out 폴더 앱의 본체와 도우미)을 찾는 패턴이 맞는지
 //   (macOS pgrep 은 자기 조상 프로세스를 빼고 찾으므로, 라노 안에서 돌려도 걸리도록 도우미까지 잡아야 한다.
 //    맥 파일 이름의 한글은 자모 분해형(NFD)이라 패턴에는 한글을 넣지 않는다.)
 // 실행: 빌드 후 `node --test dist/main/admin/packageScripts.test.js`
@@ -50,9 +50,9 @@ test('package:check 패턴: 한글·역슬래시 없이 pgrep(확장 정규식)�
   assert.ok(!p.includes('\\'), '패턴에 역슬래시가 있음');
 });
 
-const APP = '라노 OS';
+const APP = '라노OS';
 // 0.9.11: 포장은 out 폴더만 덮어쓰므로 out 폴더의 앱이 켜져 있을 때만 막는다. 설치한 앱(/Applications)이 켜져 있어도 포장할 수 있다
-// (라노 OS 로 라노 OS 를 고칠 때 앱을 닫지 않고 포장하려고). 새 판으로 바꾸는 일은 앱의 [바꾸고 다시 켜기]가 한다
+// (라노OS 로 라노OS 를 고칠 때 앱을 닫지 않고 포장하려고). 새 판으로 바꾸는 일은 앱의 [바꾸고 다시 켜기]가 한다
 const SHOULD_MATCH = [
   `/Users/x/personal/rano-app/out/${APP}-darwin-arm64/${APP}.app/Contents/MacOS/${APP}`,
   `/Users/x/personal/rano-app/out/${APP}-darwin-arm64/${APP}.app/Contents/Frameworks/${APP} Helper (Renderer).app/Contents/MacOS/${APP} Helper (Renderer)`,
@@ -71,7 +71,7 @@ const SHOULD_NOT_MATCH = [
   '/Users/x/rano/app/out/rano.app/Contents/MacOS/rano',
 ];
 
-test('package:check 패턴: out 폴더에서 켜진 라노 OS 앱(본체·도우미)을 잡는다 — 한글 NFC·NFD 모두', () => {
+test('package:check 패턴: out 폴더에서 켜진 라노OS 앱(본체·도우미)을 잡는다 — 한글 NFC·NFD 모두', () => {
   const re = new RegExp(checkPattern());
   for (const s of SHOULD_MATCH) {
     for (const form of ['NFC', 'NFD'] as const) {

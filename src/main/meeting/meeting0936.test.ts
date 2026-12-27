@@ -69,7 +69,7 @@ test('받아쓰기 프로그램이 낸 줄을 읽는다', () => {
 });
 
 test('받아쓰기 프로그램 위치: 포장 뒤에는 asar 밖', () => {
-  assert.equal(helperPath('/A/라노 OS.app/Contents/Resources/app.asar'), '/A/라노 OS.app/Contents/Resources/app.asar.unpacked/native/bin/rano-transcribe');
+  assert.equal(helperPath('/A/라노OS.app/Contents/Resources/app.asar'), '/A/라노OS.app/Contents/Resources/app.asar.unpacked/native/bin/rano-transcribe');
   assert.equal(helperPath('/dev/app'), '/dev/app/native/bin/rano-transcribe');
 });
 

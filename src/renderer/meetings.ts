@@ -1009,7 +1009,7 @@ export class MeetingsView {
   /** 녹음 전에 마이크 소리만 확인한다. 받아쓰지도 저장하지도 않는다 */
   private async testMic(): Promise<void> {
     if (this.testing || this.recId) return;
-    if (!(await rano.meetingMic().catch(() => false))) return this.say('마이크를 쓸 수 없어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 마이크」에서 라노 OS 를 켜 주세요.');
+    if (!(await rano.meetingMic().catch(() => false))) return this.say('마이크를 쓸 수 없어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 마이크」에서 라노OS 를 켜 주세요.');
     const t = new MicRecorder(() => undefined, (v) => (this.micLevel.style.width = `${Math.min(100, Math.round(v * 400))}%`));
     this.testing = t;
     try {
@@ -1345,7 +1345,7 @@ export class MeetingsView {
         system = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }).catch(() => null);
         if (!system?.getAudioTracks().length) {
           drop();
-          return this.say('컴퓨터 소리를 받지 못했어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음」에서 라노 OS 를 켜 주세요. 마이크로만 녹음하려면 「컴퓨터 소리도 받기」를 꺼 주세요.');
+          return this.say('컴퓨터 소리를 받지 못했어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음」에서 라노OS 를 켜 주세요. 마이크로만 녹음하려면 「컴퓨터 소리도 받기」를 꺼 주세요.');
         }
       }
       const r = await rano.meetingStart(m.id);
@@ -1371,7 +1371,7 @@ export class MeetingsView {
         await rano.meetingStop(m.id).catch(() => undefined);
         this.current = await rano.meetingGet(m.id);
         this.renderMain();
-        return this.say('마이크를 쓸 수 없어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 마이크」에서 라노 OS 를 켜 주세요.');
+        return this.say('마이크를 쓸 수 없어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 마이크」에서 라노OS 를 켜 주세요.');
       }
       this.lastLoud = Date.now();
       this.warned.clear();

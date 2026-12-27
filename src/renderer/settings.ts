@@ -511,7 +511,7 @@ export class SettingsButton {
       }
       if (m.keepAwake)
         host.appendChild(el('p', m.keepingAwake ? 'org-ok' : 'org-hint', m.keepingAwake ? '지금 맥이 잠들지 않게 막고 있어요. 덮개를 닫으면 맥은 그래도 잠들어요(전원·외부 모니터를 연결했다면 깨어 있어요). 배터리를 더 써요.' : '연결이 다시 이어지면 잠자기를 막아요.'));
-      host.appendChild(el('p', 'org-hint', '맥이 켜져 있고 라노 OS 가 실행 중일 때만 답해요. 회사 일 내용도 텔레그램 서버를 거쳐요.'));
+      host.appendChild(el('p', 'org-hint', '맥이 켜져 있고 라노OS 가 실행 중일 때만 답해요. 회사 일 내용도 텔레그램 서버를 거쳐요.'));
       if (m.error) host.appendChild(note(m.error, false));
       const off = button('연결 끊기', 'btn btn-small btn-plain');
       off.addEventListener('click', async () => {
@@ -534,7 +534,7 @@ export class SettingsButton {
     open.addEventListener('click', () => void window.rano.openDataFolder());
     row.appendChild(open);
     sec.appendChild(row);
-    sec.appendChild(el('p', 'org-hint', `설정·기억·미션 기록·승인함 기록이 이 폴더에 있어요. 라노 OS ${app.version}`));
+    sec.appendChild(el('p', 'org-hint', `설정·기억·미션 기록·승인함 기록이 이 폴더에 있어요. 라노OS ${app.version}`));
     const upRow = el('div', 'org-row');
     const up = button('새 버전 확인', 'btn btn-small');
     const result = el('div');

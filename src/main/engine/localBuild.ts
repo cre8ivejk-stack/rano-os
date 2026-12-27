@@ -1,5 +1,5 @@
 // 이 맥에서 포장한 새 판으로 바꾸고 다시 켜기 (0.9.11)
-// 라노 OS 미션으로 라노 OS 자신을 고칠 때: 리더가 작업 폴더에서 포장(out/…/라노 OS.app)까지 하면,
+// 라노OS 미션으로 라노OS 자신을 고칠 때: 리더가 작업 폴더에서 포장(out/…/라노OS.app)까지 하면,
 // 앱이 그 판을 찾아 알려 주고, 사용자가 누르면 앱이 꺼진 뒤 지금 앱 자리에 새 판을 넣고 다시 켠다.
 // 인터넷은 쓰지 않는다. 미션 작업 폴더의 out 폴더만 보고, 같은 앱(번들 ID)이고 지금보다 새 판일 때만 권한다.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -28,7 +28,7 @@ export function readBundleInfo(appPath: string): { id: string; version: string; 
   }
 }
 
-/** 지금 켜진 앱 묶음(.app) 위치: …/라노 OS.app/Contents/MacOS/라노 OS → …/라노 OS.app. 포장된 앱이 아니면 null */
+/** 지금 켜진 앱 묶음(.app) 위치: …/라노OS.app/Contents/MacOS/라노OS → …/라노OS.app. 포장된 앱이 아니면 null */
 export function runningBundle(exePath: string): string | null {
   const b = path.resolve(exePath, '..', '..', '..');
   return b.endsWith('.app') && path.basename(path.dirname(exePath)) === 'MacOS' ? b : null;

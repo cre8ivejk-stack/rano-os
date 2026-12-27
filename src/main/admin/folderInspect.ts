@@ -129,7 +129,7 @@ export async function inspectFolder(
   const blockedCheck = (p: string) => isBlockedPath({ ...ctx.config, blocked: [...ctx.blocked, ...zoneDeny] }, p);
   if (real === root) out.problems.push(`${rootLabel} 전체는 고를 수 없어요. 그 안의 폴더 하나를 골라 주세요`);
   else if (!isInside(real, root)) out.problems.push(`${zoneLabel} 구역은 ${rootLabel} 안의 폴더만 고를 수 있어요`);
-  if (isInside(real, realOr(ctx.config.rootDir))) out.problems.push('라노 OS 폴더(~/rano)는 고를 수 없어요');
+  if (isInside(real, realOr(ctx.config.rootDir))) out.problems.push('라노OS 폴더(~/rano)는 고를 수 없어요');
   if (!out.problems.length && blockedCheck(real)) out.problems.push('차단 목록에 걸린 폴더라 고를 수 없어요');
   if (out.problems.length) return out;
 

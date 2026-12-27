@@ -252,7 +252,7 @@ test('카드 제목: 쉬운 말 종류 + 대상 이름', () => {
     ['echo hi > /tmp/rano-check.txt', '공용 임시 폴더에 쓰기: rano-check.txt'],
     ['pkill -f Electron', '프로그램 끄기: pkill Electron'],
     ["GIT_EXTERNAL_DIFF='pkill -f Electron' git diff", '프로그램 끄기: pkill Electron'],
-    [`osascript -e 'tell application "라노 OS" to quit'`, '프로그램 끄기: osascript'],
+    [`osascript -e 'tell application "라노OS" to quit'`, '프로그램 끄기: osascript'],
     ['curl -s -H "Authorization: Bearer abc123" "https://github.com/x?token=xyz"', '인터넷으로 보내기·받기: github.com'],
     ['rm docs/a.txt docs/b.txt docs/c.txt', '파일·폴더 지우기: a.txt 외 2개'],
     ['rm -rf dist', '파일·폴더 지우기: dist'],

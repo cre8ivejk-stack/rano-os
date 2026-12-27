@@ -1112,7 +1112,7 @@ async function boot() {
   win = new BrowserWindow({
     width: 1200,
     height: 800,
-    title: '라노 OS',
+    title: '라노OS',
     backgroundColor: '#f7f7f5',
     webPreferences: {
       preload: path.join(here, '..', 'preload', 'preload.cjs'),

@@ -6,12 +6,12 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { findLocalBuild, readBundleInfo, runningBundle, SWAP_SCRIPT } from './localBuild.js';
 
-// 가짜 '라노 OS.app' 이 맥 앱 검색에 나오지 않게 .noindex 폴더에 만들고, 끝나면 지운다
+// 가짜 '라노OS.app' 이 맥 앱 검색에 나오지 않게 .noindex 폴더에 만들고, 끝나면 지운다
 const TMP = mkdtempSync(path.join(tmpdir(), 'rano-local-'));
 const ROOT = path.join(TMP, 'apps.noindex');
 after(() => rmSync(TMP, { recursive: true, force: true }));
 function mkApp(dir: string, id: string, version: string, builtSec: number): string {
-  const app = path.join(dir, '라노 OS.app');
+  const app = path.join(dir, '라노OS.app');
   mkdirSync(path.join(app, 'Contents', 'Resources'), { recursive: true });
   writeFileSync(path.join(app, 'Contents', 'Info.plist'), `<plist><dict>\n<key>CFBundleIdentifier</key>\n    <string>${id}</string>\n<key>CFBundleShortVersionString</key>\n<string>${version}</string>\n</dict></plist>`);
   const asar = path.join(app, 'Contents', 'Resources', 'app.asar');
@@ -25,13 +25,13 @@ const cur = { bundle: installed, id: 'local.rano.os', version: '0.9.10', builtAt
 test('번들 정보 읽기·지금 앱 위치', () => {
   assert.deepEqual(readBundleInfo(installed), { id: 'local.rano.os', version: '0.9.10', builtAt: 1000 * 1000 });
   assert.equal(readBundleInfo(path.join(ROOT, 'none.app')), null);
-  assert.equal(runningBundle('/Applications/라노 OS.app/Contents/MacOS/라노 OS'), '/Applications/라노 OS.app');
+  assert.equal(runningBundle('/Applications/라노OS.app/Contents/MacOS/라노OS'), '/Applications/라노OS.app');
   assert.equal(runningBundle('/x/node_modules/electron/dist/electron'), null);
 });
 
 test('더 높은 버전·같은 버전의 더 늦은 포장만 새 판으로 본다', () => {
   const repo = (name: string) => path.join(ROOT, name);
-  const out = (name: string) => path.join(repo(name), 'out', '라노 OS-darwin-arm64');
+  const out = (name: string) => path.join(repo(name), 'out', '라노OS-darwin-arm64');
   assert.equal(findLocalBuild([repo('empty')], cur), null);
   mkApp(out('older'), 'local.rano.os', '0.9.9', 5000);
   assert.equal(findLocalBuild([repo('older')], cur), null, '낮은 버전은 권하지 않음');

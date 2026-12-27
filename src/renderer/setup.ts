@@ -32,7 +32,7 @@ export class SetupGuide {
     for (const z of ZONES) this.roots[z] = this.status.zones[z].root;
     this.overlay.setAttribute('role', 'dialog');
     this.overlay.setAttribute('aria-modal', 'true');
-    this.overlay.setAttribute('aria-label', '라노 OS 처음 설정');
+    this.overlay.setAttribute('aria-label', '라노OS 처음 설정');
     document.body.appendChild(this.overlay);
     await this.checkAll();
     this.render();
@@ -64,9 +64,9 @@ export class SetupGuide {
 
   private render(): void {
     const card = el('section', 'setup-card');
-    const head = el('div', 'setup-head');
+    const head = el('div', `setup-head${this.step === 1 ? ' setup-hello' : ''}`);
     head.appendChild(el('span', 'setup-badge', `처음 설정 ${this.step}/4`));
-    head.appendChild(el('h2', 'setup-title', this.step === 1 ? '라노 OS에 오신 걸 환영해요' : this.step === 2 ? '일하는 폴더 정하기' : this.step === 3 ? 'Claude 계정 연결' : '이대로 시작할까요?'));
+    head.appendChild(el('h2', 'setup-title', this.step === 1 ? '라노OS에 오신 걸 환영해요' : this.step === 2 ? '일하는 폴더 정하기' : this.step === 3 ? 'Claude 계정 연결' : '이대로 시작할까요?'));
     card.appendChild(head);
 
     const body = el('div', 'setup-body');
@@ -120,7 +120,7 @@ export class SetupGuide {
   // ---------- 1. 나에 대해 ----------
   private renderProfile(body: HTMLElement): void {
     const intro = el('div', 'setup-intro');
-    intro.appendChild(el('p', undefined, '라노 OS는 내 에이전트 조직을 운영하는 앱이에요. 내가 라노에게 일을 말하면, 라노가 미션별 리더에게 맡기고, 리더가 팀원들과 일을 나눠 해요.'));
+    intro.appendChild(el('p', undefined, '라노OS는 내 에이전트 조직을 운영하는 앱이에요. 내가 라노에게 일을 말하면, 라노가 미션별 리더에게 맡기고, 리더가 팀원들과 일을 나눠 해요.'));
     intro.appendChild(el('p', undefined, '파일 쓰기·커밋·삭제 같은 일은 모두 승인함에서 내가 승인한 뒤에만 실행돼요. 먼저 라노가 나를 알 수 있게 몇 가지만 알려 주세요.'));
     body.appendChild(intro);
 

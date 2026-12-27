@@ -1,4 +1,4 @@
-// 라노 OS 공통 약속(계약). 앱 본체·엔진·기억·화면이 함께 쓰는 타입과 IPC 채널 이름.
+// 라노OS 공통 약속(계약). 앱 본체·엔진·기억·화면이 함께 쓰는 타입과 IPC 채널 이름.
 // 이 파일은 리더만 고친다. 바꿀 일이 있으면 리더에게 요청한다.
 
 // ---------- 설정 (config/rano.json 을 읽어 경로를 풀어 둔 형태) ----------
@@ -83,7 +83,7 @@ export interface MobileStatus {
 export interface SkillInfo {
   name: string;
   description: string;
-  builtin: boolean; // 라노 OS 기본 스킬
+  builtin: boolean; // 라노OS 기본 스킬
   files: number;
   hasScripts: boolean;
   usedBy: string[]; // 이 스킬을 쓰는 역할

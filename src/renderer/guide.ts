@@ -137,7 +137,7 @@ export class GuideButton {
   constructor(host: HTMLElement) {
     const btn = el('button', 'acct-btn guide-btn', '가이드');
     btn.type = 'button';
-    btn.title = '라노 OS 사용 가이드';
+    btn.title = '라노OS 사용 가이드';
     btn.addEventListener('click', () => void openGuide());
     host.appendChild(btn);
   }

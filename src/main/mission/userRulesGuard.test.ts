@@ -183,7 +183,7 @@ const CALLS: Call[] = [
   { name: 'git apply --cached', shape: 'git-apply-cached', tool: 'Bash', input: sh(`git apply --cached ${TMP}/a.txt`), expect: 'allow' },
   { name: 'git ls-remote', shape: 'git-ls-remote', tool: 'Bash', input: sh('git ls-remote --heads origin'), expect: 'allow' },
   { name: '앱 기록 읽기', shape: 'app-info', tool: 'Bash', input: sh(`tail -5 ${RANO}/runs/permissions.jsonl`), expect: 'allow' },
-  { name: '설치된 앱 판 번호', shape: 'app-info', tool: 'Bash', input: sh('defaults read "/Applications/라노 OS.app/Contents/Info.plist" CFBundleShortVersionString'), expect: 'allow' },
+  { name: '설치된 앱 판 번호', shape: 'app-info', tool: 'Bash', input: sh('defaults read "/Applications/라노OS.app/Contents/Info.plist" CFBundleShortVersionString'), expect: 'allow' },
   { name: 'GitHub 릴리즈 보기', shape: 'gh-view', tool: 'Bash', input: sh('gh release view v1.0.0 --json url'), expect: 'allow' },
   { name: 'GitHub 릴리즈 공개', tool: 'Bash', input: sh('gh release create v1.0.0'), expect: 'ask' },
   { name: '개발 서버 끄기', shape: 'dev-server-stop', tool: 'Bash', input: sh('pkill -f "next dev"'), expect: 'allow' },

@@ -184,7 +184,7 @@ export function skillCatalog(exclude: string[] = [], forLeader = false): string 
   const lines = list.map((s) => `- ${s.name}: ${s.description} — 안내: ${path.join(skillsDir(), s.name, 'SKILL.md')}`);
   const py = ranoPython(cfg);
   return forLeader
-    ? `\n\n## 스킬 목록 (팀원이 필요할 때 골라 씀)\n${lines.join('\n')}\n- 팀원에게 일을 맡길 때 맞는 스킬이 있으면 "○○ 스킬 안내를 읽고 따라 하라"고 이름과 안내 위치를 함께 적는다. 엑셀·워드·PPT·PDF 같은 파일 결과물이나 디버깅·검증처럼 일하는 법이 정해진 일에 쓴다.${py ? '' : '\n- 문서 도구(파이썬)가 아직 설치되지 않아 문서 스킬은 쓸 수 없다. 필요하면 보고에 "라노 OS 조직 탭에서 문서 도구 설치 필요"라고 적는다.'}`
+    ? `\n\n## 스킬 목록 (팀원이 필요할 때 골라 씀)\n${lines.join('\n')}\n- 팀원에게 일을 맡길 때 맞는 스킬이 있으면 "○○ 스킬 안내를 읽고 따라 하라"고 이름과 안내 위치를 함께 적는다. 엑셀·워드·PPT·PDF 같은 파일 결과물이나 디버깅·검증처럼 일하는 법이 정해진 일에 쓴다.${py ? '' : '\n- 문서 도구(파이썬)가 아직 설치되지 않아 문서 스킬은 쓸 수 없다. 필요하면 보고에 "라노OS 조직 탭에서 문서 도구 설치 필요"라고 적는다.'}`
     : `\n\n## 골라 쓸 수 있는 스킬\n- 일에 맞는 스킬이 아래에 있으면 먼저 그 안내(SKILL.md)를 Read 로 열어 읽고 그대로 따른다. 맞는 스킬이 없으면 쓰지 않는다.\n- 스킬을 썼으면 보고에 어떤 스킬을 썼는지 적는다.\n${lines.join('\n')}`;
 }
 
@@ -203,7 +203,7 @@ export function skillPromptFor(role: string, draftsHint = '이 과제의 시안 
   }
   if (!parts.length) return '';
   const py = ranoPython(cfg);
-  return `\n\n## 쓸 수 있는 스킬\n- 결과 파일과 스크립트는 ${draftsHint}에 먼저 만든다. 명령 실행은 승인함을 거친다.\n- 문서 도구 파이썬: ${py ? `$RANO_PY (${py})` : '아직 설치되지 않음 — 파일 만들기가 필요하면 보고에 "라노 OS 설정에서 문서 도구 설치 필요"라고 적는다'}\n\n${parts.join('\n\n')}`;
+  return `\n\n## 쓸 수 있는 스킬\n- 결과 파일과 스크립트는 ${draftsHint}에 먼저 만든다. 명령 실행은 승인함을 거친다.\n- 문서 도구 파이썬: ${py ? `$RANO_PY (${py})` : '아직 설치되지 않음 — 파일 만들기가 필요하면 보고에 "라노OS 설정에서 문서 도구 설치 필요"라고 적는다'}\n\n${parts.join('\n\n')}`;
 }
 
 // ---------- 추천 목록 ----------

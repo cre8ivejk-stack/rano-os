@@ -104,7 +104,7 @@ const WARN: Record<string, [string, string]> = {
   paused: ['녹음이 멈춰 있어요', '잠시 멈춘 지 10분이 됐어요. 계속하려면 [다시 듣기]를 눌러 주세요.'],
   mic: ['마이크가 끊겼어요', '녹음하던 마이크를 쓸 수 없어요. 연결을 확인해 주세요.'],
 };
-const MIC_HELP = '마이크를 쓸 수 없어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 마이크」에서 라노 OS 를 켜 주세요.';
+const MIC_HELP = '마이크를 쓸 수 없어요. 맥 「시스템 설정 › 개인정보 보호 및 보안 › 마이크」에서 라노OS 를 켜 주세요.';
 
 export interface MeetingControl {
   close: () => void;
@@ -179,7 +179,7 @@ export function registerMeetingIpc(d: MeetingIpcDeps): MeetingControl {
     if (!m) return { ok: false, message: '그 회의를 찾지 못했어요.' };
     if (splitting.has(id)) return { ok: false, message: '말한 사람을 나누고 있어요. 끝난 뒤에 이어서 녹음해 주세요.' };
     if (!m.consent) return { ok: false, message: '참석자에게 녹음을 알렸다는 칸을 먼저 표시해 주세요.' };
-    if (!d.helperReady()) return { ok: false, message: '맥 안 받아쓰기 프로그램이 없어요. macOS 26 이상 맥에서 포장한 라노 OS 가 필요해요.' };
+    if (!d.helperReady()) return { ok: false, message: '맥 안 받아쓰기 프로그램이 없어요. macOS 26 이상 맥에서 포장한 라노OS 가 필요해요.' };
     if (!(await d.askMic())) return { ok: false, message: MIC_HELP };
     if (live) return { ok: false, message: '다른 회의를 녹음하고 있어요.' };
     launch(begin(id, m));
@@ -243,7 +243,7 @@ export function registerMeetingIpc(d: MeetingIpcDeps): MeetingControl {
     if (run.fails === 1 && !fatal) d.send({ meetingId: run.id, kind: 'trouble', state: 'retrying' });
     if (run.fails === 3 || fatal) {
       d.send({ meetingId: run.id, kind: 'error', message });
-      d.notify?.('회의 받아쓰기가 멈췄어요', '지금 하는 말이 글로 남지 않고 있어요. 라노 OS 회의 탭을 확인해 주세요.');
+      d.notify?.('회의 받아쓰기가 멈췄어요', '지금 하는 말이 글로 남지 않고 있어요. 라노OS 회의 탭을 확인해 주세요.');
     }
     if (fatal) return;
     const waits = d.retryMs ?? [500, 2000, 5000, 15000];
@@ -365,7 +365,7 @@ export function registerMeetingIpc(d: MeetingIpcDeps): MeetingControl {
     if (live) return { ok: false, message: '다른 녹음을 받아쓰고 있어요. 끝난 뒤에 해 주세요.' };
     if (busy(id)) return { ok: false, message: busy(id) };
     if (!m.consent) return { ok: false, message: '참석자에게 녹음을 알렸다는 칸을 먼저 표시해 주세요.' };
-    if (!d.helperReady() || !d.tmpDir) return { ok: false, message: '맥 안 받아쓰기 프로그램이 없어요. macOS 26 이상 맥에서 포장한 라노 OS 가 필요해요.' };
+    if (!d.helperReady() || !d.tmpDir) return { ok: false, message: '맥 안 받아쓰기 프로그램이 없어요. macOS 26 이상 맥에서 포장한 라노OS 가 필요해요.' };
     const file = sid(rawFile) || (await d.pickAudio?.()) || '';
     if (!file) return { ok: true, meeting: m }; // 고르지 않음
     if (!AUDIO_EXT.includes(path.extname(file).slice(1).toLowerCase())) return { ok: false, message: `이 파일은 받아쓸 수 없어요. 쓸 수 있는 종류: ${AUDIO_EXT.join(', ')}` };

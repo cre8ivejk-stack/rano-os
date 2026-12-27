@@ -203,7 +203,7 @@ export class TelegramBridge {
 
   async disconnect(): Promise<{ ok: boolean; message: string }> {
     this.stop();
-    if (this.saved?.chatId) await this.say('라노 OS 와의 연결을 끊었어요.').catch(() => undefined);
+    if (this.saved?.chatId) await this.say('라노OS 와의 연결을 끊었어요.').catch(() => undefined);
     this.saved = null;
     this.pairCode = null;
     rmSync(this.file(), { force: true });
@@ -296,9 +296,9 @@ export class TelegramBridge {
         this.pairCode = null;
         this.applyKeepAwake();
         this.deps.activity(`휴대폰 텔레그램(${saved.name})과 연결했어요`);
-        await this.say('라노 OS 와 연결했어요. 이제 여기서 라노에게 말을 걸 수 있어요. 승인 요청이 오면 여기서도 승인·반려할 수 있어요.');
+        await this.say('라노OS 와 연결했어요. 이제 여기서 라노에게 말을 걸 수 있어요. 승인 요청이 오면 여기서도 승인·반려할 수 있어요.');
       } else {
-        await this.call('sendMessage', { chat_id: m.chat.id, text: '라노 OS 맥 앱의 설정 › 계정과 휴대폰에 나온 짝 코드 6자리를 보내 주세요.' }).catch(() => undefined);
+        await this.call('sendMessage', { chat_id: m.chat.id, text: '라노OS 맥 앱의 설정 › 계정과 휴대폰에 나온 짝 코드 6자리를 보내 주세요.' }).catch(() => undefined);
       }
       return;
     }

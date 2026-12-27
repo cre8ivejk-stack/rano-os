@@ -22,7 +22,7 @@ export function startUpdateNotice(): void {
   };
   window.setTimeout(() => void check(), 4000);
   window.setInterval(() => void check(), 12 * 60 * 60_000);
-  // 이 맥에서 포장한 새 판(라노 OS 자신을 고치는 미션): 1분마다 가볍게 본다(파일 시각만, 인터넷 안 씀)
+  // 이 맥에서 포장한 새 판(라노OS 자신을 고치는 미션): 1분마다 가볍게 본다(파일 시각만, 인터넷 안 씀)
   const local = async () => {
     try {
       const b = await window.rano.updateLocal();

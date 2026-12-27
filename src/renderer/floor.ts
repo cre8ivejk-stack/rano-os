@@ -45,10 +45,11 @@ const DONE_GLOW_MS = 90_000; // 끝난 뒤 "끝났어요" 말풍선이 머무는
 const CONFETTI_MS = 2600;
 const WALK_MS_PER_PX = 20;
 
-// 캐릭터 그림(assets/office/people.webp, 5칸×2줄): 0 안경 1 단발 2 모자 3 긴 머리 4 곱슬머리 5 고양이 6 토끼 7 곰 8 여우 9 부엉이
-// 앉은 리더 그림(assets/office/lounge.webp 윗줄, desk.webp)은 LEADERS 와 같은 순서다
+// 캐릭터 그림(assets/office/people.webp, 5칸×2줄): 0 거북 1 파란 개구리 2 악어 3 도롱뇽 4 (빈칸) 5 턱수염도마뱀 6 청개구리 7 스킨크 8 우파루파 9 카멜레온. 라노(4)는 rano.webp 를 따로 쓴다.
+// 옆구리의 하얀 가로줄 한 획은 라노만의 표식이라 친구들 그림에는 넣지 않는다
+// 앉은 리더 그림(assets/office/sit.webp, desk.webp)은 LEADERS 와 같은 순서다
 const LEADERS = [0, 5, 6, 2, 8, 3];
-// 팀원은 리더와 다른 얼굴만 쓴다. hold 는 일할 때 든 그림: 0 단발+노트북 1 곰+노트북 2 부엉이+서류판 3 단발+서류
+// 팀원은 리더와 다른 얼굴만 쓴다. hold 는 일할 때 든 그림: 0 파란 개구리+노트북 1 스킨크+노트북 2 카멜레온+서류판 3 파란 개구리+서류
 const MEMBERS = [{ sprite: 1, hold: 0 }, { sprite: 7, hold: 1 }, { sprite: 1, hold: 3 }];
 const REVIEWER = { sprite: 9, hold: 2 };
 const RANO = 4;
@@ -271,7 +272,8 @@ export class FloorView {
       const w = a.tag.offsetWidth;
       return { x: foot.x - w / 2, y: foot.y + under(a), w, h: a.tag.offsetHeight };
     });
-    const topOf = (a: Actor) => tall * (a.node.classList.contains('fl-desk') ? 1.25 : 1); // 책상에 앉으면 의자 높이만큼 머리가 위에 있다
+    // 책상에 앉으면 의자 높이만큼 머리가 위에 있고, 네 발로 선 라노는 키가 낮다
+    const topOf = (a: Actor) => tall * (a.node.classList.contains('fl-desk') ? 1.25 : a.spec.sprite === RANO ? 0.78 : 1);
     const faces = list.map(({ a, foot }) => ({ x: foot.x - tall * 0.33, y: foot.y - topOf(a), w: tall * 0.66, h: tall * 0.6 }));
     const bounds = boxOf(this.stageEl);
     const blocks = [...this.roomEl.querySelectorAll('.fl-plate, .fl-spot')].map(boxOf);
@@ -365,7 +367,7 @@ export class FloorView {
   }
 
   private newActor(spec: ActorSpec): Actor {
-    const node = el('div', 'fl-actor');
+    const node = el('div', `fl-actor${spec.sprite === RANO ? ' fl-rano' : ''}`);
     const tag = el('span', 'fl-tag');
     const body = el('span', 'fl-person');
     body.style.setProperty('--col', String(spec.sprite % 5));

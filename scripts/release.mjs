@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf-8'));
 const outDir = path.join(root, 'out');
-const appDir = path.join(outDir, '라노 OS-darwin-arm64');
-const app = path.join(appDir, '라노 OS.app');
+const appDir = path.join(outDir, '라노OS-darwin-arm64');
+const app = path.join(appDir, '라노OS.app');
 if (!existsSync(app)) {
   console.error('포장된 앱이 없어요. 먼저 npm run package 를 실행해 주세요.');
   process.exit(1);

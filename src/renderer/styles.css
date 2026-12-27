@@ -1,4 +1,4 @@
-/* 라노 OS — 대화 화면. 차분한 밝은 테마. */
+/* 라노OS — 대화 화면. 차분한 밝은 테마. */
 :root {
   --bg: #f7f7f5;
   --panel: #ffffff;
@@ -57,6 +57,7 @@ html, body {
   -webkit-app-region: drag;
 }
 .brand { display: flex; align-items: baseline; gap: 10px; }
+.brand::before { content: ""; align-self: center; width: 37px; height: 28px; background: url("../../assets/rano/rano-os.webp") center / contain no-repeat; }
 .brand-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .brand-sub { margin: 0; font-size: 13px; color: var(--muted); }
 
@@ -112,6 +113,7 @@ button.tab:hover:not(.tab-active) { background: #efeeea; color: var(--text); }
   text-align: center;
   color: var(--muted);
 }
+#empty::before, .setup-hello::before { content: ""; display: block; width: 168px; height: 129px; margin: 0 auto 14px; background: url("../../assets/rano/rano-os.webp") center / contain no-repeat; }
 .empty-title { margin: 0 0 6px; font-size: 17px; color: var(--text); }
 .empty-example { margin: 0; font-size: 14px; }
 
@@ -1306,21 +1308,24 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-shade { width: 3.2cqw; height: 1cqw; left: -1.6cqw; top: -0.7cqw; border-radius: 50%; background: rgba(30, 15, 5, 0.34); }
 .fl-ring { display: none; width: 7cqw; height: 2.9cqw; left: -3.5cqw; top: -1.6cqw; border: 3px solid #4a7fd6; border-radius: 50%; background: rgba(74, 127, 214, 0.22); }
 .fl-actor.fl-sel .fl-ring, .fl-actor:focus-visible .fl-ring { display: block; }
-.fl-person { left: calc(var(--w) / -2); bottom: -0.2cqw; width: var(--w); aspect-ratio: 240 / 314; background: url("../../assets/office/people.webp") calc(var(--col) * 25%) calc(var(--row) * 100%) / 500% 200%; transform-origin: 50% 100%; }
+.fl-person { --w: 5.875cqw; left: calc(var(--w) / -2); bottom: -0.2cqw; width: var(--w); aspect-ratio: 300 / 314; background: url("../../assets/office/people.webp") calc(var(--col) * 25%) calc(var(--row) * 100%) / 500% 200%; transform-origin: 50% 100%; }
 .fl-flip .fl-person { scale: -1 1; }
-/* 휴식 공간: 앉아서 커피를 든 리더와 가구(lounge.webp, 6칸×2줄) */
-.fl-sit .fl-person { --w: 4.4cqw; background: url("../../assets/office/lounge.webp") calc(var(--sit) * 20%) 0 / 600% 200%; }
+/* 라노: 네 발로 선 한 장짜리 그림 */
+.fl-rano .fl-person { --w: 5.74cqw; aspect-ratio: 480 / 394; background: url("../../assets/office/rano.webp") 0 0 / 100% 100%; }
+.fl-rano .fl-shade { width: 4.6cqw; left: -2.3cqw; }
+/* 휴식 공간: 앉아서 커피를 든 리더(sit.webp, 320×320 칸 6개)와 가구(lounge.webp, 240×314 칸 2개) */
+.fl-sit .fl-person { --w: 5.85cqw; aspect-ratio: 1; background: url("../../assets/office/sit.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
 .fl-sit .fl-shade { display: none; }
 /* 자기 칸 의자에서 책상을 향해(뒷모습) 타자 치는 리더(desk.webp, 의자까지 그려 있음). 손이 배경 그림의 키보드에 닿는 크기라 --w 를 바꾸면 자리도 맞춘다 */
-.fl-desk .fl-person { --w: 6.03cqw; aspect-ratio: 280 / 390; background: url("../../assets/office/desk.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
-/* 일하는 팀원: 노트북이나 서류를 들고 선 모습(team.webp, 340×446 칸 4개) */
-.fl-hold .fl-person { aspect-ratio: 340 / 446; background: url("../../assets/office/team.webp") calc(var(--hold) * 33.3333%) 0 / 400% 100%; }
+.fl-desk .fl-person { --w: 7.32cqw; aspect-ratio: 340 / 390; background: url("../../assets/office/desk.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
+/* 일하는 팀원: 노트북이나 서류를 들고 선 모습(team.webp, 420×446 칸 4개) */
+.fl-hold .fl-person { --w: 5.8cqw; aspect-ratio: 420 / 446; background: url("../../assets/office/team.webp") calc(var(--hold) * 33.3333%) 0 / 400% 100%; }
 /* 보조 책상(자리는 의자 바퀴)·노트북(자리는 자판 가운데). 앉은 리더의 손이 자판에 닿게 맞춘 크기 */
 .fl-gear { pointer-events: none; transform: translate(var(--x), var(--y)); }
 .fl-gear.fl-flip { transform: scaleX(-1) translate(var(--x), var(--y)); transform-origin: 0 50%; }
 .fl-sidedesk { --x: -77.7%; --y: -88.8%; width: 6.99cqw; aspect-ratio: 470 / 456; background: url("../../assets/office/sidedesk.webp") 0 0 / 100% 100%; }
 .fl-laptop { --x: -54.9%; --y: -66.7%; width: 3.04cqw; aspect-ratio: 255 / 240; background: url("../../assets/office/laptop.webp") 0 0 / 100% 100%; }
-.fl-prop { aspect-ratio: 240 / 314; transform: translate(-50%, -100%); background: url("../../assets/office/lounge.webp") calc(var(--col) * 20%) 100% / 600% 200%; pointer-events: none; }
+.fl-prop { aspect-ratio: 240 / 314; transform: translate(-50%, -100%); background: url("../../assets/office/lounge.webp") calc(var(--col) * 100%) 0 / 200% 100%; pointer-events: none; }
 .fl-rug { width: 12.8%; aspect-ratio: 2.1 / 1; transform: translate(-50%, -50%); border-radius: 50%; border: 0.22cqw solid #6e3b2a; background: radial-gradient(closest-side, #c98d62 0 58%, #f0dcb4 59% 64%, #a9573d 65% 86%, #f0dcb4 87% 91%, #a9573d 92%); opacity: 0.85; pointer-events: none; }
 .fl-actor[data-state="type"] .fl-person { animation: fl-type 0.8s steps(2) infinite; }
 .fl-actor[data-state="review"] .fl-person { animation: fl-look 2.6s ease-in-out infinite; }

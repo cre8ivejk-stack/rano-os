@@ -367,7 +367,7 @@ interface ConnectorCandidate {
 interface SkillInfo {
   name: string;
   description: string;
-  builtin: boolean; // 라노 OS 기본 스킬
+  builtin: boolean; // 라노OS 기본 스킬
   files: number;
   hasScripts: boolean;
   usedBy: string[]; // 이 스킬을 쓰는 역할

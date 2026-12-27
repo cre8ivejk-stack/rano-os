@@ -84,7 +84,7 @@ export function openSkillImport(onDone: () => void, initial?: string): void {
     out.replaceChildren();
     out.appendChild(el('h4', 'settings-title', `${p.name}`));
     out.appendChild(el('p', undefined, p.description || '(설명 없음)'));
-    if (p.builtin) out.appendChild(el('p', 'org-problem', '라노 OS 기본 스킬과 같은 이름이라 넣을 수 없어요.'));
+    if (p.builtin) out.appendChild(el('p', 'org-problem', '라노OS 기본 스킬과 같은 이름이라 넣을 수 없어요.'));
     else if (p.exists) out.appendChild(el('p', 'org-warning', '같은 이름의 스킬이 이미 있어요. 넣으면 새 것으로 바뀌어요.'));
     const scripts = p.files.filter((f) => f.script);
     if (scripts.length)

@@ -23,7 +23,7 @@ export function nativeHostManifest(wrapperPath: string): string {
   return `${JSON.stringify(
     {
       name: NATIVE_HOST_NAME,
-      description: '라노 OS — Gemini 연결 중계',
+      description: '라노OS — Gemini 연결 중계',
       path: wrapperPath,
       type: 'stdio',
       allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
@@ -40,7 +40,7 @@ export function shQuote(s: string): string {
 
 /** 크롬이 띄우는 작은 셸 스크립트: 라노 앱 실행 파일을 node 로 써서 host.js 를 돌린다 */
 export function hostWrapper(exe: string, hostJs: string, sock: string): string {
-  return `#!/bin/sh\n# 라노 OS — Gemini 연결 중계 (앱이 만든 파일. 고치지 마세요)\nELECTRON_RUN_AS_NODE=1\nexport ELECTRON_RUN_AS_NODE\nexec ${shQuote(exe)} ${shQuote(hostJs)} ${shQuote(sock)}\n`;
+  return `#!/bin/sh\n# 라노OS — Gemini 연결 중계 (앱이 만든 파일. 고치지 마세요)\nELECTRON_RUN_AS_NODE=1\nexport ELECTRON_RUN_AS_NODE\nexec ${shQuote(exe)} ${shQuote(hostJs)} ${shQuote(sock)}\n`;
 }
 
 /** 크롬 → 중계 한 통의 최대 크기(그림이 base64 로 들어 있음) */
@@ -80,7 +80,7 @@ export function decodeNative(buf: Buffer): { messages: unknown[]; rest: Buffer; 
  * 라노 앱이 꺼져 있으면 3초마다 다시 잇고, 끊기면 확장에 appGone 을 보내 하던 일을 그만두게 한다.
  */
 export const HOST_JS = `'use strict';
-// 라노 OS — Gemini 연결 중계 (앱이 만든 파일. 고치지 마세요)
+// 라노OS — Gemini 연결 중계 (앱이 만든 파일. 고치지 마세요)
 const net = require('node:net');
 const sock = process.argv[2];
 const MAX_FROM_CHROME = ${MAX_FROM_CHROME};

@@ -36,7 +36,8 @@ for (const f of ['permissions.jsonl', 'approvals.json', 'secrets/x.bin', 'missio
 }
 const T = missionTmpDir(configOf([base]), 'm1');
 mkdirSync(T, { recursive: true });
-const APP = '/Applications/라노 OS.app/Contents';
+const APP = '/Applications/라노OS.app/Contents';
+const OLD_APP = '/Applications/라노 OS.app/Contents'; // 예전 이름으로 설치한 앱
 const ENGINE = `${APP}/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${process.arch}`;
 
 type V = 'allow' | 'ask' | 'deny';
@@ -61,10 +62,11 @@ test('앱 기록·설치된 앱 정보: 정해 둔 파일만 읽기는 묻지 �
     `/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "${APP}/Info.plist"`,
     `git status -sb | head -20 && git tag --sort=-creatordate | head -3 && grep '"version"' package.json && defaults read "${APP}/Info.plist" CFBundleShortVersionString 2>/dev/null`,
     '/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" out/a.app/Contents/Info.plist',
+    `/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "${OLD_APP}/Info.plist"`,
   ])
     assert.equal(await judge(c), 'allow', c);
   assert.equal(await judgeTool(base, 'Read', { file_path: path.join(runsDir, 'approvals.json') }), 'allow');
-  for (const f of installedAppFiles()) assert.ok(f.normalize('NFC').startsWith(`${APP}/`), f);
+  for (const f of installedAppFiles()) assert.ok([APP, OLD_APP].some((a) => f.normalize('NFC').startsWith(`${a}/`)), f);
 });
 
 test('앱 기록·설치된 앱 정보: 정해 두지 않은 파일·바꾸는 명령은 그대로', async () => {

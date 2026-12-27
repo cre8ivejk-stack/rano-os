@@ -107,7 +107,7 @@ export function connectorsSection(notice: Notice, missions: () => { id: string; 
     cands.replaceChildren();
     const fresh = found.filter((f) => !f.imported);
     if (fresh.length) {
-      cands.appendChild(el('p', 'org-hint', '이 맥의 Claude Code 에 등록된 연결이에요. 가져오면 라노 OS 에서도 쓸 수 있어요.'));
+      cands.appendChild(el('p', 'org-hint', '이 맥의 Claude Code 에 등록된 연결이에요. 가져오면 라노OS 에서도 쓸 수 있어요.'));
       for (const f of fresh) {
         const row = el('div', 'connector-cand');
         row.appendChild(el('span', '', `${f.name} — ${f.transport === 'stdio' ? `이 맥에서 실행 (${f.command.split('/').pop()})` : `주소 접속 (${f.url ? new URL(f.url).host : ''})`}`));

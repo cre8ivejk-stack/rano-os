@@ -38,9 +38,9 @@ export interface Seat {
 export const SEATS: (Seat & { node: string })[] = [
   { node: 'sofaL', at: [604, 655], flip: true },
   { node: 'sofaR', at: [650, 633], flip: true },
-  { node: 'poufL', at: [630, 533], flip: true },
-  { node: 'poufR', at: [722, 533], flip: false },
   { node: 'stoolL', at: [506, 592], flip: false },
+  { node: 'poufR', at: [722, 533], flip: false },
+  { node: 'poufL', at: [630, 533], flip: true }, // 다섯 번째 우파루파는 아가미가 넓어 옆이 빈 자리에 앉는다
   { node: 'stoolR', at: [550, 569], flip: false }, // 옆 의자와 붙어 있어 여섯 번째에만 쓴다
 ];
 /** 셋째 리더부터 함께 쓰는 가운데 둥근 탁자의 두 자리와, 그 앞에 펴는 노트북(자판 가운데) */
@@ -48,7 +48,7 @@ export const TABLE_SEATS: (Seat & { laptop: Point })[] = [
   { desk: true, at: [727, 465], flip: false, tagUp: 28, laptop: [696, 420] },
   { desk: true, at: [617, 465], flip: true, tagUp: 28, laptop: [648, 420] },
 ];
-/** 휴식 공간에 더 놓은 가구(assets/office/lounge.webp 아랫줄). at 은 바닥에 닿는 가운데 */
+/** 휴식 공간에 더 놓은 가구(assets/office/lounge.webp). at 은 바닥에 닿는 가운데 */
 export const LOUNGE_RUG: Point = [676, 530]; // 가운데 탁자에 앉은 리더의 의자(465)와도 떨어져 있어야 한다. 커피 바(오른쪽 끝 571)와 사이에 바닥이 보여야 바 위에 얹힌 것처럼 보이지 않는다
 export const LOUNGE_PROPS: { col: number; at: Point; w: number }[] = [
   { col: 0, at: [630, 536], w: 46 },
@@ -88,7 +88,7 @@ const EDGES: [string, string][] = [
   ['barFront', 'poufL'], ['plaza', 'poufR'],
 ];
 
-export const RANO_SPOT: Point = [768, 562];
+export const RANO_SPOT: Point = [748, 650]; // 안내 창구 앞 빈 바닥. 소파(오른쪽 끝 684)·승인 창구 단추(왼쪽 끝 795)와 겹치지 않고, 뒤쪽 휴식 자리의 이름표가 얼굴을 가리지 않는다
 export const BELL_SPOT: Point = [838, 634];
 export const SHELF_SPOT: Point = [985, 592];
 export const LAMP_SPOT: Point = [672, 395];

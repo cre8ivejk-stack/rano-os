@@ -522,14 +522,16 @@ export function appLogRoots(config: RanoConfig, mission: MissionConfig): string[
 }
 
 /**
- * 설치된 라노 OS 에서 읽기만 묻지 않는 파일 (0.9.39, 2026-12-24 사용자 결정): 판 번호(Info.plist)·포장된 앱(app.asar)·엔진의 판과 프로그램 파일.
+ * 설치된 라노OS 에서 읽기만 묻지 않는 파일 (0.9.39, 2026-12-24 사용자 결정): 판 번호(Info.plist)·포장된 앱(app.asar)·엔진의 판과 프로그램 파일.
  * 파일 하나하나만 넣는다(앱 폴더 통째 아님). 한글 이름은 맥에서 두 가지 글자 꼴(NFC·NFD)로 적힐 수 있어 둘 다 넣는다
  */
-const INSTALLED_APP = '/Applications/라노 OS.app/Contents';
-const INSTALLED_PLIST = `${INSTALLED_APP}/Info.plist`;
+// 0.9.48 까지의 이름(라노 OS.app)으로 설치한 앱은 새 판으로 바꿔도 파일 이름이 그대로라 둘 다 본다
+const INSTALLED_APPS = ['/Applications/라노OS.app/Contents', '/Applications/라노 OS.app/Contents'];
 export function installedAppFiles(): string[] {
-  const engine = `${INSTALLED_APP}/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${process.arch}`;
-  const files = [INSTALLED_PLIST, `${INSTALLED_APP}/Resources/app.asar`, `${engine}/package.json`, `${engine}/claude`];
+  const files = INSTALLED_APPS.flatMap((app) => {
+    const engine = `${app}/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-${process.arch}`;
+    return [`${app}/Info.plist`, `${app}/Resources/app.asar`, `${engine}/package.json`, `${engine}/claude`];
+  });
   return [...new Set(files.flatMap((f) => [f.normalize('NFC'), f.normalize('NFD')]))];
 }
 
@@ -1151,7 +1153,7 @@ function ghViewProblem(run: BashRun, ctx: ViewContext): string | null {
   }
   return null;
 }
-/** 설치된 라노 OS(또는 작업 폴더 안 포장본)의 Info.plist 값을 보기만 하는 명령인지: PlistBuddy -c "Print 이름" 파일 · defaults read 파일 [이름] */
+/** 설치된 라노OS(또는 작업 폴더 안 포장본)의 Info.plist 값을 보기만 하는 명령인지: PlistBuddy -c "Print 이름" 파일 · defaults read 파일 [이름] */
 function appInfoProblem(run: BashRun, ctx: ViewContext): string | null {
   const { name, word, args, cwd } = run;
   const why = `앱이 모르는 프로그램: ${name}`;
@@ -1166,7 +1168,7 @@ function appInfoProblem(run: BashRun, ctx: ViewContext): string | null {
     file = /\.plist$/.test(args[1]) ? args[1] : `${args[1]}.plist`;
   }
   const abs = path.resolve(cwd, expandHome(file));
-  if (abs.normalize('NFC') === INSTALLED_PLIST.normalize('NFC')) return null;
+  if (INSTALLED_APPS.some((app) => abs.normalize('NFC') === `${app}/Info.plist`.normalize('NFC'))) return null;
   return path.basename(abs) === 'Info.plist' && ctx.targets.some((t) => insideBoth(abs, t)) ? null : why;
 }
 /** 보기 명령(gh·Info.plist 값·원격 가지 이름)뿐이라는 판단 근거 */
@@ -1419,7 +1421,7 @@ export function trustedRunProblem(run: BashRun, roots: string[], allowed: string
   if (depth > 3) return '명령을 너무 여러 겹 감쌈';
   const { name, args, cwd } = run;
   const outside = () => outsidePathArg(args, cwd, allowed, name);
-  // 보기만 하는 명령: 작업 폴더 저장소의 GitHub 릴리즈·목록, 설치된 라노 OS 의 판 번호 (0.9.39)
+  // 보기만 하는 명령: 작업 폴더 저장소의 GitHub 릴리즈·목록, 설치된 라노OS 의 판 번호 (0.9.39)
   if (viewNow && !localTool) {
     if (name === 'gh') return ghViewProblem(run, viewNow);
     if (name === 'PlistBuddy' || name === 'defaults') return appInfoProblem(run, viewNow);
@@ -1976,7 +1978,7 @@ export function decideApprovalStage(
   const trust = !!(actor.trustRepo && mission.trustRepo && !actor.planBlocked);
   // 읽기만 하는 과제: 정해 둔 앱 기록 파일도 바로 읽기(S5-A). 비밀·대화 기록은 넣지 않는다
   // 이 리더 대화가 남긴 큰 도구 결과·뒤에서 돌린 작업 출력(엔진이 보관하는 폴더)도 읽기만 바로 (0.9.14)
-  // 믿는 미션: 읽기만 하는 과제가 아니어도 정해 둔 앱 기록과 설치된 라노 OS 정보 파일을 바로 읽는다(다른 구역 미션이 있으면 앱 전체 기록은 빠짐, appLogRoots) (0.9.39)
+  // 믿는 미션: 읽기만 하는 과제가 아니어도 정해 둔 앱 기록과 설치된 라노OS 정보 파일을 바로 읽는다(다른 구역 미션이 있으면 앱 전체 기록은 빠짐, appLogRoots) (0.9.39)
   const appInfo = mission.trustRepo === true && !off.has('app-info');
   const logRoots = [...(actor.appLogs || appInfo ? appLogRoots(config, mission) : []), ...(appInfo ? installedAppFiles() : []), ...(actor.ownOutputs ?? [])];
   // 읽기·검색: 2단계와 같음
