@@ -65,6 +65,28 @@ function short(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+/** 캐릭터·가구에 입히는 빛(styles.css 의 --tone, --light 가 부른다). warm 은 방 그림에 맞춘 캐릭터 색(채도를 낮추고 따뜻하게), 나머지는 .fl-front 의 --tint 와 같은 색을 곱한다 */
+const TONES: Record<string, string> = {
+  warm: '0.779 0.182 0.019 0 0  0.051 0.861 0.018 0 0  0.046 0.154 0.63 0 0  0 0 0 1 0',
+  cloud: '0.867 0 0 0 0  0 0.878 0 0 0  0 0 0.898 0 0  0 0 0 1 0',
+  dusk: '1 0 0 0 0  0 0.863 0 0 0  0 0 0.765 0 0  0 0 0 1 0',
+  night: '0.522 0 0 0 0  0 0.537 0 0 0  0 0 0.69 0 0  0 0 0 1 0',
+};
+function toneFilters(): SVGSVGElement {
+  const make = (tag: string, attrs: Record<string, string>) => {
+    const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  };
+  const svg = make('svg', { width: '0', height: '0', 'aria-hidden': 'true' }) as SVGSVGElement;
+  for (const [id, values] of Object.entries(TONES)) {
+    const f = make('filter', { id: `fl-tone-${id}`, x: '0', y: '0', width: '1', height: '1', 'color-interpolation-filters': 'sRGB' });
+    f.appendChild(make('feColorMatrix', { type: 'matrix', values }));
+    svg.appendChild(f);
+  }
+  return svg;
+}
+
 export class FloorView {
   private statuses: MissionStatus[] = [];
   private pending: ApprovalRequest[] = [];
@@ -105,6 +127,8 @@ export class FloorView {
     root.classList.add('floor');
     const lamp = el('div', 'fl-lamp');
     this.put(lamp, LAMP_SPOT);
+    const lampOn = el('div', 'fl-lamp fl-lamp-on'); // 등불 곁의 사람들에게 비치는 빛
+    this.put(lampOn, LAMP_SPOT);
     const rug = el('div', 'fl-rug');
     this.put(rug, LOUNGE_RUG);
     const props = LOUNGE_PROPS.map((p) => {
@@ -131,7 +155,7 @@ export class FloorView {
       return n;
     });
     window.addEventListener(LOOK_EVENT, () => this.render());
-    this.roomEl.append(this.season.el, ...this.noChairs, rug, el('div', 'fl-sky'), this.season.glow, lamp, this.fixedEl, ...props, ...fronts, this.tagsEl);
+    this.roomEl.append(toneFilters(), this.season.el, ...this.noChairs, rug, el('div', 'fl-sky'), this.season.glow, lamp, this.fixedEl, ...props, ...fronts, lampOn, this.tagsEl);
     // Gemini 별 표시: 방 그림의 것은 가장자리에서 잘리므로 덮고, 같은 별을 화면 안쪽 구석에 온전히 보인다
     this.roomEl.prepend(el('div', 'fl-star-cover'), el('div', 'fl-star'));
     this.stageEl.append(this.roomEl, this.barsEl);

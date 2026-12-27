@@ -1273,6 +1273,8 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-stage[data-sky="night"] .fl-sky { background: #3a4180; opacity: 0.62; }
 .fl-lamp { width: 34%; aspect-ratio: 2 / 1; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 196, 96, 0.55), transparent); mix-blend-mode: screen; opacity: 0; pointer-events: none; transition: opacity 1.5s; }
 .fl-stage[data-sky="night"] .fl-lamp { opacity: 1; }
+/* 사람들 위에 비치는 등불(이름표 800 보다는 뒤). 어두운 선은 그대로 두고 밝은 곳만 밝혀 뿌옇지 않다 */
+.fl-lamp-on { z-index: 700; background: radial-gradient(closest-side, rgb(82, 58, 24), #000); mix-blend-mode: color-dodge; }
 /* 코너 장식·깃발줄·창밖 풍경(season.ts). 비와 눈은 창문 안에서만 내린다 */
 .fl-season { inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .fl-season-glow { width: 13%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 196, 96, 0.6), transparent); mix-blend-mode: screen; opacity: 0; pointer-events: none; transition: opacity 1.5s; }
@@ -1289,6 +1291,17 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-stage[data-sky="day"]:is([data-weather="cloud"], [data-weather="rain"], [data-weather="snow"]) .fl-front { --tint: #dde0e5; }
 .fl-stage[data-sky="dusk"] .fl-front { --tint: #ffdcc3; }
 .fl-stage[data-sky="night"] .fl-front { --tint: #8589b0; }
+/* 캐릭터와 따로 놓은 가구도 .fl-sky 보다 앞에 있으므로 방과 같은 빛을 입힌다(색은 floor.ts TONES). 캐릭터는 낮에도 방 그림의 색감에 맞춘다 */
+.fl-stage { --light: brightness(1); --lift: brightness(1); }
+.fl-stage[data-sky="day"]:is([data-weather="cloud"], [data-weather="rain"], [data-weather="snow"]) { --light: url("#fl-tone-cloud"); }
+.fl-stage[data-sky="dusk"] { --light: url("#fl-tone-dusk"); }
+.fl-stage[data-sky="night"] { --light: url("#fl-tone-night"); --lift: brightness(1.12); }
+.fl-gear { filter: var(--light); }
+.fl-prop { filter: var(--light) drop-shadow(0.08cqw 0.14cqw 0.12cqw rgba(30, 15, 5, 0.45)); }
+.fl-person { filter: url("#fl-tone-warm") var(--light) var(--lift); }
+/* 라노의 주황빛은 지킨다 */
+.fl-rano { --lift: saturate(1.18) brightness(1.03); }
+.fl-stage[data-sky="night"] .fl-rano { --lift: saturate(1.35) brightness(1.16); }
 .fl-glow { width: 15%; aspect-ratio: 2 / 1; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, var(--c), transparent); opacity: 0.55; pointer-events: none; }
 .fl-plate { transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 6px; max-width: 15cqw; padding: 1px 9px; border: 2px solid #5a3a1e; border-top: 6px solid var(--c, #a59a86); border-radius: 5px; background: #fbf3df; color: #3a2c26; font: inherit; font-size: clamp(10px, 1.05cqw, 14px); white-space: nowrap; cursor: pointer; }
 .fl-plate b { overflow: hidden; text-overflow: ellipsis; }
@@ -1315,7 +1328,10 @@ button.fl-chip:hover { border-color: var(--accent); }
 .fl-rano .fl-shade { width: 4.6cqw; left: -2.3cqw; }
 /* 휴식 공간: 앉아서 커피를 든 리더(sit.webp, 320×320 칸 6개)와 가구(lounge.webp, 240×314 칸 2개) */
 .fl-sit .fl-person { --w: 5.85cqw; aspect-ratio: 1; background: url("../../assets/office/sit.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
-.fl-sit .fl-shade { display: none; }
+/* 앉으면 엉덩이 밑과 뒤쪽 가구에 그림자가 진다. 뒤집힌 그림도 그림자는 오른쪽으로 */
+.fl-sit .fl-shade { width: 3.2cqw; height: 1.3cqw; left: -1.6cqw; top: -1.9cqw; background: radial-gradient(closest-side, rgba(30, 15, 5, 0.6) 50%, transparent); }
+.fl-sit .fl-person { --cast: 0.28cqw; filter: url("#fl-tone-warm") var(--light) var(--lift) drop-shadow(var(--cast) 0.22cqw 0.16cqw rgba(30, 15, 5, 0.42)); }
+.fl-sit.fl-flip .fl-person { --cast: -0.28cqw; }
 /* 자기 칸 의자에서 책상을 향해(뒷모습) 타자 치는 리더(desk.webp, 의자까지 그려 있음). 손이 배경 그림의 키보드에 닿는 크기라 --w 를 바꾸면 자리도 맞춘다 */
 .fl-desk .fl-person { --w: 7.32cqw; aspect-ratio: 340 / 390; background: url("../../assets/office/desk.webp") calc(var(--sit) * 20%) 0 / 600% 100%; }
 /* 일하는 팀원: 노트북이나 서류를 들고 선 모습(team.webp, 420×446 칸 4개) */

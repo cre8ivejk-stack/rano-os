@@ -38,7 +38,7 @@ export interface Seat {
 export const SEATS: (Seat & { node: string })[] = [
   { node: 'sofaL', at: [604, 655], flip: true },
   { node: 'sofaR', at: [650, 633], flip: true },
-  { node: 'stoolL', at: [506, 592], flip: false },
+  { node: 'stoolL', at: [500, 590], flip: false },
   { node: 'poufR', at: [722, 533], flip: false },
   { node: 'poufL', at: [630, 533], flip: true }, // 다섯 번째 우파루파는 아가미가 넓어 옆이 빈 자리에 앉는다
   { node: 'stoolR', at: [550, 569], flip: false }, // 옆 의자와 붙어 있어 여섯 번째에만 쓴다
