@@ -53,7 +53,7 @@ export const TRUST_SHAPES: readonly { key: string; label: string; hint: string }
   { key: 'dev-server-stop', label: '개발 서버 끄기', hint: '작업 폴더의 개발 서버(next dev·vite 등)를 끌 때' },
   { key: 'local-port-check', label: '이 맥 포트 확인', hint: '이 맥의 포트가 열려 있는지 볼 때(nc -z localhost)' },
   { key: 'local-curl', label: '이 맥 화면 받아 보기', hint: '이 맥 안 주소(localhost)를 curl 로 읽을 때' },
-  { key: 'site-reread', label: '승인한 사이트 다시 읽기', hint: '이 과제에서 한 번 승인한 사이트를 다시 읽어 올 때' },
+  { key: 'site-reread', label: '승인한 과제의 인터넷 읽기', hint: '「이 과제 동안 인터넷 읽기 허용」을 승인한 과제에서 사이트를 읽어 올 때. 꺼 두면 읽을 때마다 물어요' },
   { key: 'mdfind-name', label: '맥 파일 이름 찾기', hint: 'mdfind -name 으로 파일 이름을 찾을 때' },
   { key: 'proc-check', label: '돌고 있는 작업 확인', hint: '스크립트가 아직 도는지 이름으로 볼 때(pgrep)' },
   { key: 'keep-awake', label: '맥 잠자기 막기·전원 상태 보기', hint: '정한 시간 동안 맥이 잠들지 않게 하거나(caffeinate -t) 전원 상태를 볼 때(pmset -g)' },

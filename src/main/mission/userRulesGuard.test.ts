@@ -250,7 +250,7 @@ test('(1) 규칙이 없으면 판단이 전과 같다: 규칙 칸이 없을 때�
         // 못 박아 둔 판단(믿는 미션, 리더): 이 표가 바뀌면 원래 판단이 바뀐 것이다
         if (base === trusted && !agentID) assert.equal(none.permissionDecision, c.expect, c.name);
         // 믿는 미션이 아니면 그 꼴들은 묻는다(스위치는 믿는 미션의 묻지 않는 꼴만 다룬다)
-        if (base === plain && c.shape && !c.shape.startsWith('connector-')) assert.equal(none.permissionDecision, 'ask', `보통 미션 ${c.name}`);
+        if (base === plain && c.shape && !c.shape.startsWith('connector-') && c.shape !== 'site-reread') assert.equal(none.permissionDecision, 'ask', `보통 미션 ${c.name}`);
       }
 });
 

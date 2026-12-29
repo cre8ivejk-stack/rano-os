@@ -1,6 +1,6 @@
 {
   "name": "rano-os",
-  "version": "0.9.51",
+  "version": "0.9.52",
   "private": true,
   "description": "라노OS - 에이전트 조직 운영 데스크톱 앱",
   "main": "dist/main/main.js",

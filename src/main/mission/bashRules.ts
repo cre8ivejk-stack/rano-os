@@ -51,6 +51,7 @@ export interface BashRun {
   args: string[];
   cwd: string; // 실행 위치(cd 반영)
   viaXargs?: boolean; // xargs 로 감싸 인자를 입력에서 받는지
+  outs?: string[]; // 이 실행의 결과를 담는 파일(> 파일). 없으면 칸 자체가 없다
 }
 
 /** 작업 폴더 전체를 바꿀 수 있는 git 하위 명령 */
@@ -1159,7 +1160,7 @@ export function classifyBash(command: string, ctx: BashContext): BashDecision {
       const args = words.slice(1);
       curName = name;
       /** 따로 분류하지 못한 프로그램 실행을 남긴다(판단은 바꾸지 않음. 믿는 미션에서 다시 봄) */
-      const addRun = () => out.runs!.push({ name, word: words[0], args, cwd, ...(viaXargs ? { viaXargs: true } : {}) });
+      const addRun = () => out.runs!.push({ name, word: words[0], args, cwd, ...(viaXargs ? { viaXargs: true } : {}), ...(seg.redirOut.length ? { outs: [...seg.redirOut] } : {}) });
       if (seg.heredoc && name !== 'cat' && name !== 'tee') bump('command', `heredoc 본문을 ${name} 로 실행`);
       const argFlags = flags.slice(1);
       const isReadable = (p: string) => readableAbs(resolve(p));

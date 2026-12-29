@@ -35,6 +35,7 @@ import { CODE_MAP_FILE } from './leaderPrompt.js';
 import { fileKey, NO_REMEMBER_KEY } from '../approvals/approvalQueue.js';
 import { isConnectorSensitiveRead, isConnectorReadTool } from '../connectors/readTools.js';
 import { appReadQuery, trustedDbRead } from './dbRead.js';
+import { curlLogsIn, curlReadProblem, pipesToOtherFile, runsPageAsCode, withoutPipedQuotes } from './webRead.js';
 import { connectorToolLabel, KOREAN_NUDGE, looksEnglish } from './koreanCheck.js';
 import { missionTmpDir } from './missionTmp.js';
 import { findUserRule, isGuardInternalTool, normalizeRules } from './userRules.js';
@@ -656,6 +657,7 @@ export interface ApprovalAsk {
   syncOnly?: boolean; // Bash 명령의 기록 바꾸기가 원격 최신 받아오기·보관/되살리기뿐인지
   trustedSync?: boolean; // 믿는 미션의 앞으로 감기 받기(git pull·merge --ff-only)뿐인지: 다른 과제 경고를 거친 뒤 바로 허용
   netHosts?: string[]; // Bash 명령이 curl 로 여는 사이트(호스트). 승인되면 이 과제 동안 같은 사이트 읽기(GET)는 다시 묻지 않는다
+  webRead?: { title: string; what: string }; // 인터넷 읽기뿐인 명령: 이 글로 "이 과제 동안 인터넷 읽기 허용" 카드를 띄우고, 승인되면 그 과제 동안 다시 묻지 않는다 (2026-12-28 사용자 결정)
   logTarget?: string; // Bash 기록용: 프로그램 끄기·지우기·인터넷 전송의 대상(끌 이름·지울 경로·보낼 호스트). 비밀 가림
   readQueryFiles?: Record<string, boolean>; // 그 명령이 만들거나 돌린 서버 안 임시 스크립트(파일 → 읽기 전용 선언 있음). 승인되면 이 과제 동안 확인된 스크립트로 적어 둔다
   readQueryKey?: string; // 운영 앱 안 읽기 전용 조회 꼴(외부 연결): 승인되면 이 과제 동안 같은 앱의 같은 꼴은 다시 묻지 않는다 (0.9.22)
@@ -1599,6 +1601,8 @@ export function trustedRunProblem(run: BashRun, roots: string[], allowed: string
     if (!spec?.noScriptOk?.(args) && !isRegularFile(scriptAbs) && !createdNow.includes(scriptAbs)) return `스크립트 파일이 없음(있는 파일만 바로 실행): ${clip(script, 60)}`;
     return outside();
   }
+  // timeout 30 curl … 처럼 감싼 인터넷·프로그램 끄기는 위험 표시가 붙지 않아 대상을 볼 수 없다 → 묻는다
+  if (depth > 0 && (name === 'curl' || name === 'pkill')) return name === 'curl' ? NET_WHY : '프로그램 끄기';
   if (TRUST_KNOWN_PROGRAMS.has(name) || localTool) {
     // 설치된 도구(npx 이름 · pnpm 이름)라도 넘긴 글을 명령으로 돌려 주는 도구, 명령 글처럼 보이는 인자는 묻는다 (0.9.10)
     if (localTool && !TRUST_KNOWN_PROGRAMS.has(name)) {
@@ -1732,6 +1736,23 @@ function appPrograms(config: RanoConfig): string[] {
   return ['python3', 'python'].map((n) => path.join(bin, n)).filter((p) => existsSync(p));
 }
 
+const isInterpreter = (name: string): boolean => !!interpSpec(name);
+
+/** 명령 안의 인터넷 일이 모두 "공개 사이트 글 읽기"(webRead.ts)인지. 담는 곳은 시안·임시 폴더(scratch) 안만 */
+function webReadsOnly(b: Pick<BashDecision, 'risks' | 'runs'>, scratch: string[], command: string): boolean {
+  const net = (b.risks ?? []).filter((r) => r.kind === 'network');
+  const curls = (b.runs ?? []).filter((r) => r.name === 'curl');
+  if (!curls.length || net.some((r) => r.program !== 'curl')) return false;
+  if (PIPE_TO_CODE.test(withoutPipedQuotes(command)) || pipesToOtherFile(command) || runsPageAsCode(b.runs ?? [], isInterpreter)) return false;
+  return curls.every((r) => curlReadProblem(r, (p) => scratch.some((s) => insideBoth(p, s))) === null);
+}
+/** 믿는 미션이 아니거나 읽기만 하는 과제에서 인터넷 읽기 명령에 함께 있어도 되는 판단 근거: curl, 시안·임시 폴더에 담기뿐 */
+const WEB_ONLY_REASON = /^(curl \(판단이 필요한 명령\)$|리다이렉션으로 파일 쓰기|mkdir 로 파일 쓰기)/;
+const WEB_READ_CARD = {
+  title: '이 과제 동안 인터넷 읽기 허용',
+  what: '인터넷에서 자료를 찾아 읽으려고 해요. 승인하면 이 과제가 끝날 때까지 공개된 사이트를 읽는 일은 다시 묻지 않아요. 글 올리기·로그인·파일 받기(그림·PDF·프로그램 등)는 지금처럼 따로 물어요',
+};
+
 /** 믿는 미션에서 이 명령을 바로 하지 않는 이유. 바로 해도 되면 null */
 export function trustedBashProblem(
   mission: MissionConfig,
@@ -1744,6 +1765,7 @@ export function trustedBashProblem(
   appTools: string[] = [],
   allowFf = false,
   off: ReadonlySet<string> = NO_OFF, // 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). 꺼 둔 꼴은 앱이 모르는 꼴처럼 묻는 쪽으로 간다
+  web = false, // 인터넷 읽기뿐인 것을 확인한 명령(webReadsOnly): curl 의 인터넷 위험을 넘어가고 나머지는 그대로 본다
 ): string | null {
   // 원격 최신을 앞으로 감기로만 받기(git pull·merge --ff-only, 등록된 원격): 새 커밋·push 가 없고 내 변경과 겹치면 git 이 멈춘다 → 믿는 미션은 바로 (2026-11-25 사용자 결정).
   // 보관·되살리기(stash)나 다른 기록 바꾸기가 섞이면 그대로 승인함
@@ -1753,7 +1775,9 @@ export function trustedBashProblem(
   const view: ViewContext = { targets: mission.targets.map((t) => path.resolve(t)), off, settings: b.reasons.some((r) => r.includes('설정값')) };
   const ghRuns = (b.runs ?? []).filter((r) => r.name === 'gh');
   const ghViews = ghRuns.length > 0 && ghRuns.every((r) => ghViewProblem(r, view) === null); // gh 가 모두 보기뿐일 때만 인터넷 위험을 넘어간다
-  const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts, off) && !(ghViews && r.kind === 'network' && r.program === 'gh'));
+  // 승인한 사이트라도 로그인 정보를 보내는 요청은 다시 묻는다
+  if (okHosts?.size && (b.runs ?? []).some((r) => r.name === 'curl' && curlLogsIn(r))) okHosts = undefined;
+  const r1 = (b.risks ?? []).find((r) => TRUST_ASK_RISKS.has(r.kind) && !trustedRisk(r, command, okHosts, off) && !(ghViews && r.kind === 'network' && r.program === 'gh') && !(web && r.kind === 'network' && r.program === 'curl'));
   if (r1) return r1.kind === 'network' ? '인터넷으로 보내기·받기' : r1.kind === 'kill' ? '프로그램 끄기' : r1.kind === 'delete' ? '지우기' : '권한 바꾸기';
   // 시안·임시 폴더로 옮겨 가서(cd) 하는 일: 실행 위치가 모두 시안·임시 폴더 안이면 "폴더 밖에서 실행"은 넘어간다(쓰는 파일·돌리는 프로그램은 아래에서 그대로 본다) (0.9.33)
   const cwdInScratch = !!b.cwdOutside?.length && b.cwdOutside.every((d) => scratch.some((s) => insideBoth(d, s)));
@@ -1969,7 +1993,7 @@ export function decideApprovalStage(
   toolName: string,
   input: Record<string, unknown>,
   cwd: string,
-  actor: { isSubagent: boolean; teamApproved: boolean; draftsDir?: string; planBlocked?: boolean; memberModels?: Record<string, MemberModel>; trustRepo?: boolean; netHosts?: ReadonlySet<string>; appLogs?: boolean; ownOutputs?: string[]; off?: ReadonlySet<string> },
+  actor: { isSubagent: boolean; teamApproved: boolean; draftsDir?: string; planBlocked?: boolean; memberModels?: Record<string, MemberModel>; trustRepo?: boolean; netHosts?: ReadonlySet<string>; webRead?: boolean; appLogs?: boolean; ownOutputs?: string[]; off?: ReadonlySet<string> },
   mcpServer?: { name: string; source: string },
 ): StageDecision {
   // 사용자가 다시 묻게 끈 꼴(맞춤 조각 ③). 믿는 미션 규칙이 켜진 때만 뜻이 있고, 꺼 둔 꼴은 묻는 쪽으로만 간다
@@ -2079,6 +2103,35 @@ export function decideApprovalStage(
       return { type: 'allow', reason: `시안·임시 폴더·코드 지도에 쓰기(${kind}): ${b.writePaths.map(displayPath).join(', ')}` };
     let trustNote = '';
     let trustedSync = false;
+    // 인터넷 읽기뿐인 명령: 과제마다 카드 한 장으로 허용받고, 그 뒤로는 묻지 않는다 (2026-12-28 사용자 결정 A안)
+    const webAsk = (): StageDecision => {
+      if (actor.webRead) return { type: 'allow', reason: `이 과제에서 허용한 인터넷 읽기: ${curlHosts(b).join(', ')}` };
+      const { netHosts: _hosts, ...ask } = bashAsk(mission, command, cwd, 'command', b, '', false);
+      return { type: 'ask', reason: `인터넷 읽기 승인 필요: ${curlHosts(b).join(', ')}`, ask: { ...ask, webRead: WEB_READ_CARD } };
+    };
+    const webOn = !actor.planBlocked && !off.has('site-reread');
+    /** 믿는 미션이 아니거나 읽기만 하는 과제: 인터넷 읽기와 그 결과를 시안·임시 폴더에 담기뿐인 명령만 */
+    const webOnlyCommand = (): boolean => {
+      const scratch = [tmpDir, ...(actor.draftsDir ? [actor.draftsDir] : [])];
+      const bw = classifyBash(command, {
+        cwd,
+        targets: [...mission.targets.map((t) => path.resolve(t)), ...scratch],
+        readRoots: roots,
+        isBlocked: (p) => !!blockedHit(config, p),
+        secretsUnder: (dir) => secretsUnderDir(config, dir),
+        allowChecks: true,
+        realPath: (p) => real(p),
+        isDir: isDirPath,
+        hasLinksUnder,
+      });
+      return (
+        bw.decision === 'ask' &&
+        bw.reasons.every((r) => WEB_ONLY_REASON.test(r)) &&
+        bw.writePaths.every((p) => scratch.some((s) => insideBoth(p, s))) &&
+        webReadsOnly(bw, scratch, command) &&
+        trustedBashProblem(mission, bw.kind ?? 'command', bw, scratch, command, undefined, roots, [], false, off, true) === null
+      );
+    };
     if (trust) {
       // 믿는 미션: 이 미션 임시 폴더·이 과제 시안 폴더도 작업 폴더처럼 보고 다시 판단한다(결과 담기·시안 코드 실행)
       const scratch = [tmpDir, ...(actor.draftsDir ? [actor.draftsDir] : [])];
@@ -2096,11 +2149,18 @@ export function decideApprovalStage(
       });
       if (bt.decision === 'allow') return { type: 'allow', reason: `믿는 미션, 읽기·확인 명령: ${bt.reasons.join('; ')}` };
       const why = bt.decision === 'ask' ? trustedBashProblem(mission, bt.kind ?? 'command', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), false, off) : null;
-      if (bt.decision === 'ask' && why === null)
+      // 읽어 온 글 파일을 코드로 돌리는 것은 묻는다(인터넷 글에 숨은 명령을 실행하지 않게)
+      const page = actor.webRead ? runsPageAsCode(bt.runs ?? [], isInterpreter) : null;
+      if (why && webOn && bt.decision === 'ask' && webReadsOnly(bt, scratch, judged) && trustedBashProblem(mission, bt.kind ?? 'command', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), false, off, true) === null)
+        return webAsk();
+      if (bt.decision === 'ask' && why === null && !page)
         return { type: 'allow', reason: `믿는 미션, 작업 폴더 안 명령(${bt.kind ?? 'command'}): ${bt.reasons.join('; ')}` };
       // 앞으로 감기로만 받기: 다른 과제가 같은 폴더에서 돌 때의 경고(H4-A)를 거친 뒤에 바로 허용한다(부르는 쪽 guard 가 trustedSync 를 본다)
       if (why && bt.kind === 'commit' && !off.has('git-ff') && trustedBashProblem(mission, 'commit', bt, scratch, judged, actor.netHosts, roots, appPrograms(config), true, off) === null) trustedSync = true;
       if (why) trustNote = `\n믿는 미션이지만 묻는 이유: ${redactCommand(why)}`;
+      else if (page) trustNote = `\n믿는 미션이지만 묻는 이유: 글 파일을 코드로 실행: ${page}`;
+    } else if (webOn && webOnlyCommand()) {
+      return webAsk();
     } else if (mission.trustRepo && kind === 'command' && !b.writePaths.length && b.reasons.every((r) => VIEW_ONLY_REASON.test(r)) && trustedBashProblem(mission, kind, b, [], command, undefined, roots, [], false, off) === null) {
       // 믿는 미션의 읽기만 하는 과제·기획 결정 전: 보기 명령뿐이면 바로 (0.9.39)
       return { type: 'allow', reason: `믿는 미션, 보기 명령: ${b.reasons.join('; ')}` };
@@ -2221,6 +2281,8 @@ export class LeaderGuard {
   private readonly readQueryGrants = new Map<string, Set<string>>(); // 과제 → 사용자가 한 번 승인한 "운영 앱 안 읽기 전용 조회"(도구:앱). 같은 꼴은 다시 묻지 않는다 (0.9.22)
   private readonly readQueryFiles = new Map<string, Record<string, boolean>>(); // 과제:도구:앱 → 읽기 조회 꼴로 확인된 서버 안 임시 스크립트
   private readonly netGrants = new Map<string, Set<string>>(); // 과제 → 사용자가 승인한 사이트(호스트). 믿는 미션에서 같은 사이트 읽기는 다시 묻지 않는다
+  private readonly webGrants = new Set<string>(); // "이 과제 동안 인터넷 읽기 허용"을 승인받은 과제
+  private readonly webWaits = new Map<string, Promise<PermissionResult>>(); // 과제 → 떠 있는 인터넷 읽기 카드. 한꺼번에 부른 읽기는 이 카드의 답을 함께 쓴다
   private readonly reviewCalls = new Map<string, number>(); // 과제 → 검수 역할을 부른 횟수
   private readonly deleteGrants = new Map<string, string[]>(); // 과제 → 리더 확인 승인으로 지워도 되는 위치(실제 경로)
   private task:{ id: string; title: string; planFirst?: boolean; preSync?: boolean; moreReview?: boolean } | null = null;
@@ -2701,6 +2763,7 @@ export class LeaderGuard {
         memberModels: this.memberModels(),
         trustRepo: !this.isReadOnlyTask(),
         netHosts: this.task ? this.netGrants.get(this.task.id) : undefined,
+        webRead: !!this.task && this.webGrants.has(this.task.id),
         appLogs: this.isReadOnlyTask(), // 읽기만 과제: 정한 앱 기록 파일 바로 읽기 (S5-A)
         ownOutputs: this.ownOutputRoots(),
         off,
@@ -2755,8 +2818,45 @@ export class LeaderGuard {
     return d;
   }
 
-  /** 승인함에 올리고 결정을 기다린다. */
+  /** 승인함에 올리고 결정을 기다린다. 인터넷 읽기 카드는 과제마다 한 장만 띄우고, 그동안 온 다른 읽기는 그 답을 함께 쓴다 */
   private async waitApproval(
+    ask: ApprovalAsk,
+    input: Record<string, unknown>,
+    whoInfo: { label: string; logName: string; role?: string },
+    agentID: string | undefined,
+    toolName: string,
+    signal: AbortSignal | undefined,
+  ): Promise<PermissionResult> {
+    const taskId = this.task?.id;
+    // 맞춤 규칙(꼭 묻기)에 걸린 읽기는 평소 카드로 매번 묻고, 과제 전체 허용을 만들지 않는다
+    if (!ask.webRead || ask.userRule || !taskId) return this.askApproval(ask, input, whoInfo, agentID, toolName, signal);
+    for (let first = this.webWaits.get(taskId); first; first = this.webWaits.get(taskId)) {
+      const r = await first;
+      if (signal?.aborted) return { behavior: 'deny', message: '승인을 기다리던 중에 작업이 멈췄어요. 이 일은 하지 않았어요.', interrupt: true };
+      if (this.webGrants.has(taskId)) break;
+      // 반려·수정 요청이면 같은 답을 쓴다. 기다리다 취소된 카드면 새로 묻는다
+      if (r.behavior === 'deny' && !r.interrupt) {
+        this.record(whoInfo.logName, toolName, 'deny', '함께 기다리던 인터넷 읽기 카드가 승인되지 않음');
+        return r;
+      }
+    }
+    if (this.webGrants.has(taskId)) {
+      this.record(whoInfo.logName, toolName, 'allow', '이 과제에서 허용한 인터넷 읽기');
+      return { behavior: 'allow', updatedInput: input };
+    }
+    const wait = this.askApproval({ ...ask, ...ask.webRead }, input, whoInfo, agentID, toolName, signal).then((r) => {
+      if (r.behavior === 'allow') this.webGrants.add(taskId);
+      return r;
+    });
+    this.webWaits.set(taskId, wait);
+    try {
+      return await wait;
+    } finally {
+      this.webWaits.delete(taskId);
+    }
+  }
+
+  private async askApproval(
     ask: ApprovalAsk,
     input: Record<string, unknown>,
     whoInfo: { label: string; logName: string; role?: string },
